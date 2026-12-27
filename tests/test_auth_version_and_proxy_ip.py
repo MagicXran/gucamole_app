@@ -54,6 +54,14 @@ def test_request_utils_trusted_proxy_and_fail_closed():
     )
     assert get_client_ip(bad) == "172.19.0.3"
 
+    # Single intranet user IP behind Docker Nginx must NOT be mistaken for a trusted proxy
+    intranet = _make_request(
+        "172.19.0.5",
+        {"x-forwarded-for": "10.0.9.200"},
+        {"trust_proxy_headers": True, "forwarded_allow_ips": ("127.0.0.1", "::1", "172.16.0.0/12")},
+    )
+    assert get_client_ip(intranet) == "10.0.9.200"
+
 
 def test_request_utils_trust_disabled_and_x_real_ip():
     from backend.request_utils import get_client_ip

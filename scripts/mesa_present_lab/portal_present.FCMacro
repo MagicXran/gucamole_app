@@ -1,0 +1,68 @@
+"""Single-window startup for a disposable server-side FreeCAD copy only."""
+import os
+import re
+import runpy
+from pathlib import Path
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import QMdiArea
+
+
+def start_portal_present():
+    source = Path(start_portal_present.__code__.co_filename)
+    expected = Path(App.getHomePath()) / "bin" / "portal_present.FCMacro"
+    if (not source.is_absolute() or source.resolve() != expected.resolve()
+            or expected.parent.parent.name.lower() != "freecad-lab"):
+        raise RuntimeError("Unexpected provider location")
+    if (not re.fullmatch("[0-9a-f]{32}", os.environ.get("PORTAL_PRESENT_LAB", ""))
+            or "PDE_FREECAD_TEST" in os.environ or "PDE_RGB_REPLAY" in os.environ
+            or "PORTAL_CPU_TEST_DIR" in os.environ
+            or os.environ.get("GALLIUM_DRIVER") != "d3d12"
+            or os.environ.get("D3D_ALWAYS_SOFTWARE") != "1"
+            or os.environ.get("LIBGL_ALWAYS_SOFTWARE") != "1"):
+        raise RuntimeError("Expected isolated live software rendering")
+
+    provider = runpy.run_path(str(expected.with_name("qt_present_lab.py")))["PresentLab"]
+    if getattr(provider, "layout", None) != "PRESENT2":
+        raise RuntimeError("Expected the top-down Mesa publisher")
+    window = Gui.getMainWindow()
+    if hasattr(window, "_portal_present"):
+        raise RuntimeError("Window already registered")
+    # A fresh application can open on its start page without a GL surface.
+    # Create an empty, unsaved document only in that case. No model or motion.
+    if App.ActiveDocument is None:
+        App.newDocument("Untitled")
+    window.showNormal()
+    window.setFixedSize(1920, 1080)
+    window._portal_present = None
+
+    def attach(attempt=0):
+        # FreeCAD may also expose an auxiliary GL widget on its main window.
+        # Select the active document's view and reject ambiguous view surfaces.
+        areas = window.findChildren(QMdiArea)
+        documents = [area.activeSubWindow() for area in areas
+                     if area.isVisible() and area.activeSubWindow() is not None]
+        widgets = [w for w in window.findChildren(QOpenGLWidget)
+                   if w.isVisible() and w.window() == window
+                   and len(documents) == 1 and documents[0].isAncestorOf(w)]
+        if not widgets and attempt < 100:
+            QTimer.singleShot(100, lambda: attach(attempt + 1))
+            return
+        if len(widgets) != 1:
+            raise RuntimeError("Expected exactly one visible GL widget")
+        surface = window.windowHandle()
+        if not surface or (surface.width(), surface.height(), surface.devicePixelRatio()) != (1920, 1080, 1):
+            raise RuntimeError("Expected a 1920x1080 physical application window")
+        publisher = provider(window, widgets[0])
+        window._portal_present = publisher
+        QCoreApplication.instance().aboutToQuit.connect(publisher.close)
+        Gui.activeDocument().activeView().redraw()
+        window.update()
+
+    QTimer.singleShot(0, attach)
+
+
+start_portal_present()

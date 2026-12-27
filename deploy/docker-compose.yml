@@ -87,6 +87,10 @@ services:
       GUACAMOLE_DRIVE_NAME: ${GUACAMOLE_DRIVE_NAME:-用户空间}
       GUACAMOLE_JSON_SECRET_KEY: ${JSON_SECRET_KEY:-${GUACAMOLE_JSON_SECRET_KEY}}
       PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:-f7a3d9e2c1b5084a6e3f1d8b2a5c7e09}
+      WEBRTC_TURN_SECRET: ${WEBRTC_TURN_SECRET:-nercar-webrtc-turn-dev-secret}
+      WEBRTC_AGENT_WS_TOKEN: ${WEBRTC_AGENT_WS_TOKEN:-nercar-stream-agent-dev-token}
+      WEBRTC_STUN_URLS: ${WEBRTC_STUN_URLS:-stun:coturn:3478}
+      WEBRTC_TURN_URLS: ${WEBRTC_TURN_URLS:-turn:coturn:3478?transport=udp}
     volumes:
       - ${GUAC_DRIVE_SOURCE:-guacd_drive}:/drive
     depends_on:
@@ -122,6 +126,25 @@ services:
         condition: service_healthy
       guac-web:
         condition: service_started
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49152
+      - --max-port=49200
+      - --realm=${WEBRTC_TURN_REALM:-portal.internal}
+      - --use-auth-secret
+      - --static-auth-secret=${WEBRTC_TURN_SECRET:-nercar-webrtc-turn-dev-secret}
+      - --no-tlsv1
+      - --no-tlsv1_1
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49152-49200:49152-49200/udp"
 
 volumes:
   # ============================================================

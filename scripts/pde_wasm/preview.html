@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>整帧画质对比 · 本地样本回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:flex;flex-direction:column;height:100dvh;background:#202326;color:#f5f6f7;font:14px system-ui,"Microsoft YaHei",sans-serif}
+header,footer{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px 16px;background:#f7f8f9;color:#272e32}
+header{border-bottom:1px solid #c6ced2}strong{font-size:16px}fieldset{display:flex;border:0;margin:0;padding:0;background:#e1e5e9;border-radius:5px}
+label{display:flex;align-items:center;gap:6px}fieldset label{position:relative;cursor:pointer}
+label span,select{padding:6px 13px;font:inherit;border-radius:5px;white-space:nowrap}
+fieldset input{position:absolute;opacity:0;inset:0;cursor:pointer;margin:0;width:100%;height:100%}
+input:checked+span{background:#17665d;color:white}input:focus-visible+span{outline:2px solid #bc621d;outline-offset:2px}
+select{background:white;border:1px solid #bcc5ca;padding:5px}
+main{min-height:0;flex:1;overflow:auto;display:flex}section{width:100%;height:100%;position:relative;margin:auto;flex-shrink:0}
+video,canvas{position:absolute;inset:0;margin:auto;width:100%;height:100%;object-fit:contain}
+#original{z-index:3}footer{font-variant-numeric:tabular-nums;font-size:13px;color:#35424c;justify-content:space-between}
+output{color:#185c51}output[data-error]{color:#ad301c}
+@media(max-width:620px){header,footer{gap:8px;padding:8px 10px}strong{width:100%}label span{padding:6px 9px}}
+</style>
+<header>
+  <strong>本地样本回放</strong>
+  <fieldset aria-label="场景">
+    <label><input type="radio" name="scene" value="gui" checked><span>工程图</span></label>
+    <label><input type="radio" name="scene" value="field"><span>彩色场</span></label>
+  </fieldset>
+  <fieldset aria-label="对照">
+    <label><input type="radio" name="view" value="source"><span>原图</span></label>
+    <label><input type="radio" name="view" value="decoded" checked><span>RGB 解码</span></label>
+  </fieldset>
+  <label>帧<select id="frame"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+  <fieldset aria-label="缩放">
+    <label><input type="radio" name="scale" value="fit" checked><span>适应窗口</span></label>
+    <label><input type="radio" name="scale" value="pixel"><span>1:1</span></label>
+  </fieldset>
+</header>
+<main><section><video muted></video><canvas id="original" width="1920" height="1080" hidden></canvas></section></main>
+<footer><span>1920 × 1080 · RGB 预测 + LZ4</span><output>正在加载解码器…</output></footer>
+<script type="module">
+import {attach} from '/js/stream-rgb.js';
+const output = document.querySelector('output'), section = document.querySelector('section');
+const video = document.querySelector('video'), original = document.querySelector('#original');
+const selected = name => document.querySelector('input[name="'+name+'"]:checked').value;
+let seq = 0, ready = false, busy = false, refresh = false, lastScene, planes;
+const n = 1920*1080, ctx = original.getContext('2d');
+const local = {
+    readyState: 'open',
+    send(buf) {
+        if (new DataView(buf).getUint32(0,true) === 0) { ready = true; load(); }
+        else { busy = false; if (refresh) load(); else compare(); }
+    },
+    close() { this.readyState = 'closed'; }
+};
+const viewer = attach(local, video, active => {
+    if (active) viewer.resize();
+    else fail('解码器不可用');
+});
+function fail(message) { output.dataset.error = ''; output.textContent = message; }
+function show() {
+    original.hidden = selected('view') !== 'source';
+    const pixel = selected('scale') === 'pixel';
+    section.style.width = pixel ? 1920/devicePixelRatio+'px' : '100%';
+    section.style.height = pixel ? 1080/devicePixelRatio+'px' : '100%';
+}
+function compare() {
+    const decoded = document.querySelector('#remote-rgb').getContext('2d').getImageData(0,0,1920,1080).data;
+    const source = ctx.getImageData(0,0,1920,1080).data;
+    let peak = 0, changed = 0;
+    for (let i=0; i<source.length; i+=4) {
+        const delta = Math.max(Math.abs(source[i]-decoded[i]), Math.abs(source[i+1]-decoded[i+1]),
+                               Math.abs(source[i+2]-decoded[i+2]));
+        peak = Math.max(delta, peak);
+        if (delta>2) ++changed;
+    }
+    output.textContent = '最大通道误差 '+peak+' / 255　超限像素 '+changed.toLocaleString();
+    output.toggleAttribute('data-error', changed > 0);
+    output.dataset.sample = lastScene + '-' + seq;
+}
+async function read(path) {
+    const r = await fetch(path);
+    if (!r.ok) throw Error('样本加载失败：'+path);
+    return new Uint8Array(await r.arrayBuffer());
+}
+async function load() {
+    if (!ready || busy) { refresh = true; return; }
+    busy = true; refresh = false;
+    output.textContent = '正在比较…';
+    const name = selected('scene'), index = document.querySelector('#frame').selectedIndex;
+    try {
+        if (name !== lastScene) {
+            planes = await read(name+'.rgb');
+            if (planes.length !== 12*n) throw Error('原始样本尺寸不符');
+            lastScene = name;
+        }
+        const packed = await read(name+'-'+index+'.lz4');
+        const image = ctx.createImageData(1920,1080), p = image.data, base = index*3*n;
+        for (let i=0;i<n;++i) {
+            p[4*i]=planes[base+i]; p[4*i+1]=planes[base+n+i]; p[4*i+2]=planes[base+2*n+i]; p[4*i+3]=255;
+        }
+        ctx.putImageData(image,0,0);
+        const bytes = new Uint8Array(4+packed.length);
+        new DataView(bytes.buffer).setUint32(0,++seq,true);
+        bytes.set(packed,4);
+        const header = new DataView(new ArrayBuffer(8));
+        header.setUint32(0,bytes.length,true); header.setUint16(4,1920,true); header.setUint16(6,1080,true);
+        local.onmessage({data:header.buffer});
+        for (let i=0;i<bytes.length;i+=16384) local.onmessage({data:bytes.slice(i,i+16384).buffer});
+    } catch (e) { busy = false; fail(e.message); }
+}
+document.querySelector('header').onchange = ({target}) => {
+    if (target.name === 'scene' || target.id === 'frame') load();
+    else show();
+};
+window.addEventListener('resize', show);
+show();
+</script>
+</html>

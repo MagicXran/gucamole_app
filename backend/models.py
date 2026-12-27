@@ -10,6 +10,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 SecurityMode = Literal["restricted_remoteapp", "restricted_vscode", "admin_desktop"]
+StreamEngine = Literal["guacamole", "webrtc", "auto"]
+LaunchMode = Literal["auto", "fast", "enhanced"]
+GpuPolicy = Literal["required", "preferred", "none"]
+ColorSampling = Literal["auto", "yuv444", "yuv420"]
 
 
 def _normalize_attachment_link_url(value: str) -> str:
@@ -91,6 +95,12 @@ class AppCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     icon: str = Field(default="desktop", max_length=100)
     protocol: str = Field(default="rdp", max_length=20)
+    stream_engine: StreamEngine = "guacamole"
+    gpu_policy: GpuPolicy = "preferred"
+    allow_guac_fallback: bool = True
+    stream_agent_id: Optional[str] = Field(default=None, max_length=64)
+    max_fps: int = Field(default=60, ge=5, le=120)
+    color_sampling: ColorSampling = "auto"
     app_kind: Literal["commercial_software", "simulation_app", "compute_tool"] = "commercial_software"
     hostname: str = Field(..., min_length=1, max_length=255)
     port: int = Field(default=3389, ge=1, le=65535)
@@ -161,6 +171,12 @@ class AppUpdateRequest(BaseModel):
     """修改应用（全部可选）"""
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     icon: Optional[str] = Field(default=None, max_length=100)
+    stream_engine: Optional[StreamEngine] = None
+    gpu_policy: Optional[GpuPolicy] = None
+    allow_guac_fallback: Optional[bool] = None
+    stream_agent_id: Optional[str] = Field(default=None, max_length=64)
+    max_fps: Optional[int] = Field(default=None, ge=5, le=120)
+    color_sampling: Optional[ColorSampling] = None
     app_kind: Optional[Literal["commercial_software", "simulation_app", "compute_tool"]] = None
     hostname: Optional[str] = Field(default=None, min_length=1, max_length=255)
     port: Optional[int] = Field(default=None, ge=1, le=65535)
@@ -235,6 +251,12 @@ class AppAdminResponse(BaseModel):
     icon: str
     app_kind: Literal["commercial_software", "simulation_app", "compute_tool"] = "commercial_software"
     protocol: str
+    stream_engine: StreamEngine = "guacamole"
+    gpu_policy: GpuPolicy = "preferred"
+    allow_guac_fallback: bool = True
+    stream_agent_id: Optional[str] = None
+    max_fps: int = 60
+    color_sampling: ColorSampling = "auto"
     hostname: str
     port: int
     rdp_username: Optional[str] = None
@@ -485,6 +507,10 @@ class ResourcePoolCardResponse(BaseModel):
     app_kind: Literal["commercial_software", "simulation_app", "compute_tool"] = "commercial_software"
     protocol: str = "rdp"
     supports_gui: bool = True
+    supports_enhanced: bool = False
+    enhanced_trial: bool = False
+    enhanced_ready: bool = False
+    enhanced_label: str = "高清交互"
     supports_script: bool = False
     script_runtime_id: Optional[int] = None
     script_profile_key: Optional[str] = None
@@ -681,6 +707,7 @@ class SdkPackageDetailResponse(SdkPackageListItemResponse):
 class LaunchQueueConsumeRequest(BaseModel):
     """消费 ready 资格时的请求体"""
     queue_id: Optional[int] = None
+    launch_mode: LaunchMode = "auto"
 
 
 class QueueStatusResponse(BaseModel):
@@ -699,6 +726,9 @@ class LaunchOrQueueResponse(BaseModel):
     redirect_url: str = ""
     connection_name: str = ""
     session_id: str = ""
+    active_engine: str = "guacamole"
+    active_tier: Optional[str] = None
+    fallback_notice: str = ""
     queue_id: int = 0
     position: int = 0
     pool_id: Optional[int] = None

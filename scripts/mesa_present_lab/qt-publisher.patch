@@ -1,0 +1,191 @@
+--- a/scripts/qt_present_lab.py
++++ b/scripts/qt_present_lab.py
+@@ -31,3 +31,4 @@
+ class PresentLab:
++    layout = "PRESENT2"
+     def __init__(self, window, widget):
+         tag = os.environ["PORTAL_PRESENT_LAB"]
+@@ -57,7 +58,37 @@
+             K.CloseHandle(self.lock)
+             raise
+-        self.tail = QTimer(window)
++        import FreeCAD as App
++        from pathlib import Path
++        self.backend=c.WinDLL(str(Path(App.getHomePath())/'bin/libgallium_wgl.dll'))
++        self.begin=self.backend.portal_trace_begin
++        self.begin.argtypes=[c.c_void_p]
++        self.hit=self.backend.portal_trace_counter
++        self.hit.argtypes=[c.c_uint]
++        self.hit.restype=c.c_uint64
++        self.open=self.backend.portal_lab_begin
++        self.open.argtypes=[c.c_void_p]
++        self.read=self.backend.portal_lab_get
++        self.read.argtypes=[c.c_void_p,c.c_void_p,c.c_uint]
++        self.read.restype=c.c_int64
++        self.end=self.backend.portal_lab_end
++        self.end.argtypes=[c.c_void_p]
++        import threading
++        self.watch=self.backend.portal_lab_watch
++        self.watch.argtypes=[c.c_void_p,c.c_void_p]
++        self.take=self.backend.portal_lab_take_top
++        self.take.argtypes=[c.c_void_p,c.c_void_p,c.c_uint,c.POINTER(c.c_uint64)]
++        self.take.restype=c.c_int64
++        self.stop=threading.Event()
++        self.reader=threading.Thread(target=self.consume,name='lab-pixels',daemon=True)
++        self.event=K.CreateEventW(None,False,False,None)
++        if not self.event:raise RuntimeError('event')
++        self.wanted=0
++        self.diagnostics=os.environ.get('PORTAL_CPU_TEST_DIR')
++        self.received=[]
++        self.pending=0
++        self.enabled=False
++        self.tail=QTimer(window)
+         self.tail.setSingleShot(True)
+-        self.tail.timeout.connect(self.flush_tail)
++
+         self.pulse = QTimer(window)
+         self.pulse.timeout.connect(self.heartbeat)
+@@ -68,4 +99,16 @@
+     def close(self, *_):
+         if self.lock:
++            self.tail.stop()
++            self.pulse.stop()
++            self.stop.set()
++            K.SetEvent(self.event)
++            if self.reader.is_alive():self.reader.join(4)
++            if self.reader.is_alive():raise RuntimeError('reader shutdown')
++            if self.enabled:
++                import json
++                status=self.end(self.hwnd)
++                self.enabled=False
++                self.report('present.json',dict(counts=[self.hit(i) for i in range(12)],reads=self.received,closed=status))
++            K.CloseHandle(self.event)
+             K.CloseHandle(self.ready)
+             K.CloseHandle(self.lock)
+@@ -73,13 +116,9 @@
+             self.mem.close()
+
+-    def flush_tail(self):
+-        # This Mesa swap chain returns the previous buffer. Ask Qt for one
+-        # final composition after motion, never a periodic animation.
+-        self.tail_requested = True
+-        self.window.update()
+-
+     def heartbeat(self):
+-        if self.lock and self.sequence and self.window.isVisible() and not self.window.isMinimized():
+-            self.commit(self.slot, self.sequence)
++        if self.lock and self.reader.is_alive() and self.sequence and self.window.isVisible() and not self.window.isMinimized():
++            if K.WaitForSingleObject(self.lock,0)==0:
++                try:self.commit(self.slot,self.sequence)
++                finally:K.ReleaseMutex(self.lock)
+
+     def commit(self, slot, sequence):
+@@ -92,5 +131,5 @@
+             raise RuntimeError("Lost present mutex")
+         try:
+-            struct.pack_into("<8sIIIIQQQ", self.mem, 0, b"PRESENT1", os.getpid(),
++            struct.pack_into("<8sIIIIQQQ", self.mem, 0, b"PRESENT2", os.getpid(),
+                              W, H, slot, self.hwnd, sequence, K.GetTickCount64())
+             self.slot, self.sequence = slot, sequence
+@@ -110,34 +149,63 @@
+             if not context or context.surface() != window or int(window.winId()) != self.hwnd:
+                 raise RuntimeError("Unexpected window surface")
+-            gl = self.gl
+-            state = (c.c_int * 4)()
+-            gl.glGetIntegerv(0x0BA2, state)  # viewport in physical pixels
+-            if tuple(state) != (0, 0, W, H):
+-                raise RuntimeError("Wrong present viewport")
+-            # Only a default framebuffer, GL_BACK and tight CPU packing. Do
+-            # not modify application GL state or read into a bound pack buffer.
+-            for prop, value in ((0x8CAA, 0), (0x0C02, 0x405), (0x88ED, 0),
+-                                (0x0D02, 0), (0x0D03, 0), (0x0D04, 0)):
+-                gl.glGetIntegerv(prop, state)
+-                if state[0] != value:
+-                    raise RuntimeError(f"Unexpected GL state {prop:#x}")
+-            target = 1 - self.slot
+-            dst = (c.c_ubyte * SIZE).from_buffer(self.mem, HEADER + target * SIZE)
+-            gl.glReadPixels(0, 0, W, H, 0x80E1, 0x1401, dst)  # BGRA, unsigned byte
+-            del dst
+-            if gl.glGetError():
+-                raise RuntimeError("GL window read failed")
+-            published = self.commit(target, self.sequence + 1)
+-            if published:
+-                if not K.SetEvent(self.ready):
+-                    raise RuntimeError("Frame notification failed")
+-                if not self.pulse.isActive():
+-                    self.pulse.start()
+-            if not self.tail_requested or not published:
+-                self.tail.start(32)
+-            self.tail_requested = False
++            if not self.pulse.isActive(): self.pulse.start()
++            if not self.enabled:
++                self.gl.glGetString.restype = c.c_char_p
++                if (self.gl.glGetString(0x1F01) or b"").lower() != b"d3d12 (microsoft basic render driver)":
++                    raise RuntimeError("Expected CPU rendering on the presenting context")
++                if not self.begin(self.hwnd) or not self.open(self.hwnd):
++                    raise RuntimeError('Cannot start test backend')
++                self.enabled=True
++                if not self.watch(self.hwnd,self.event):raise RuntimeError('watch')
++                self.reader.start()
++                self.window.update()
++                return
++            self.wanted=self.hit(0)
++            if self.hit(10) or self.hit(2) or self.hit(6) or self.hit(3)!=self.wanted:
++                raise RuntimeError('Unexpected presentation route')
++            if not self.reader.is_alive():raise RuntimeError("background reader failed")
+         except Exception:
+-            self.pulse.stop()
+-            self.tail.stop()
+-            self.close()
++            self.fail()
+             raise
++
++    def fail(self):
++        import traceback
++        try:self.report('error.json',dict(traceback=traceback.format_exc()))
++        finally:self.close()
++
++    def report(self,filename,record):
++        if not self.diagnostics:return
++        import json
++        try:
++            with open(os.path.join(self.diagnostics,filename),'w') as out:
++                json.dump(record,out)
++        except OSError as exc:
++            print('Cannot write presentation diagnostics:',exc)
++
++    def consume(self):
++        import time
++        try:
++            while not self.stop.is_set():
++                status=K.WaitForSingleObject(self.event,150)
++                if status==258:continue
++                if status!=0:raise RuntimeError('event wait')
++                if self.stop.is_set():break
++                target=1-self.slot
++                start=time.perf_counter()
++                issued=c.c_uint64()
++                dst=(c.c_ubyte*SIZE).from_buffer(self.mem,HEADER+target*SIZE)
++                try:seq=self.take(self.hwnd,dst,SIZE,c.byref(issued))
++                finally:del dst
++                if seq<0 or seq>issued.value:raise RuntimeError('reader sequence')
++                if not seq:continue
++                for attempt in range(15):
++                    if self.commit(target,seq):break
++                    time.sleep(.001)
++                else:raise RuntimeError('publish timeout')
++                if not K.SetEvent(self.ready):raise RuntimeError('notify')
++                if self.diagnostics:
++                    self.received.append([seq,issued.value,(time.perf_counter()-start)*1000])
++        except Exception:
++            import traceback
++            self.report('worker-error.json',dict(traceback=traceback.format_exc()))
++            raise
+--- a/scripts/webrtc_cpu_benchmark.FCMacro
++++ b/scripts/webrtc_cpu_benchmark.FCMacro
+@@ -487,4 +487,5 @@
+                 return
+             if cmd.get('action') == 'quit':
++                if hasattr(self,"present"):self.present.close()
+                 App.closeDocument(self.doc.Name)
+                 Gui.getMainWindow().close()

@@ -1,0 +1,57 @@
+[package]
+name = "portal-stream-agent"
+version = "0.1.0"
+edition = "2021"
+description = "Self-developed WebRTC 3D simulation streaming agent with GPU/CPU auto-fallback"
+
+[features]
+jpeg-xs = ["dep:cc"]
+xs-webtransport = ["jpeg-xs", "dep:wtransport"]
+rgb-lz4 = ["dep:cc"]
+rgb-timing = ["rgb-lz4"]
+rgb-temporal = ["rgb-timing"]
+rgb-motion-lab = ["rgb-confirmed-lab"]
+rgb-confirmed-lab = ["rgb-temporal", "present-lab"]
+present-lab = ["windows/Win32_System_Memory", "windows/Win32_System_Threading"]
+wgc-lab = ["wgc-window", "windows/Win32_System_Threading", "windows/Win32_System_Performance"]
+wgc-window = [
+    "windows/Graphics_Capture",
+    "windows/Graphics_DirectX_Direct3D11",
+    "windows/Win32_Graphics_Direct3D",
+    "windows/Win32_Graphics_Direct3D11",
+    "windows/Win32_Graphics_Dwm",
+    "windows/Win32_Graphics_Dxgi_Common",
+    "windows/Win32_System_WinRT_Direct3D11",
+    "windows/Win32_System_WinRT_Graphics_Capture",
+]
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[dependencies]
+bytes = "1"
+futures-util = "0.3"
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+webrtc = "0.17"
+wtransport = { version = "0.7.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

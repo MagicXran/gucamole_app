@@ -1,0 +1,137 @@
+# FreeCAD 1.1. Run on an open document. Run again to remove the temporary preview.
+import traceback
+import FreeCAD as App
+import FreeCADGui as Gui
+from pivy import coin
+from PySide import QtCore, QtWidgets
+
+
+def _make_preview(obj):
+    # Only work on a copy. Mesh coordinates are in world space, so restrict this
+    # prototype to standalone, untransformed, opaque, single-colour meshes.
+    view = obj.ViewObject
+    if (not view.Visibility or view.DisplayMode != "Shaded" or view.Transparency
+            or not obj.Placement.isIdentity() or obj.InList or len(view.ShapeAppearance) != 1):
+        return None
+    mesh = obj.Mesh.copy()
+    count = mesh.CountFacets
+    if not 20000 <= count <= 500000:
+        return None
+    mesh.decimate(0.08, 0.92)
+    if not 0 < mesh.CountFacets < count // 2:
+        return None
+    points, faces = mesh.Topology
+    group = coin.SoSeparator()
+    material = coin.SoMaterial()
+    material.diffuseColor.setValue(*view.ShapeAppearance[0].DiffuseColor[:3])
+    group.addChild(material)
+    hints = coin.SoShapeHints()
+    hints.creaseAngle = 0.6
+    group.addChild(hints)
+    coords = coin.SoCoordinate3()
+    coords.point.setValues(0, len(points), [tuple(p) for p in points])
+    group.addChild(coords)
+    surface = coin.SoIndexedFaceSet()
+    surface.coordIndex.setValues(0, len(faces) * 4, [i for f in faces for i in (*f, -1)])
+    group.addChild(surface)
+    return group
+
+
+class _MeshPreview:
+    def __init__(self, document):
+        self.doc = document
+        self.items = {}
+        self.moving = False
+        self.timer = QtCore.QTimer()
+        self.timer.timeout.connect(self.update)
+        for obj in document.Objects:
+            if obj.TypeId == "Mesh::Feature":
+                group = _make_preview(obj)
+                if group is not None:
+                    self.items[obj.Name] = (obj.ViewObject.SwitchNode, group)
+        self.original = {}
+        if self.items:
+            App.addDocumentObserver(self)
+            self.timer.start(24)
+
+    def restore(self):
+        # Remove the extra scene graph branch even if FreeCAD changed the mode.
+        for name, old in self.original.items():
+            switch, node = self.items[name]
+            index = switch.findChild(node)
+            if index >= 0:
+                if switch.whichChild.getValue() == index:
+                    switch.whichChild.setValue(old)
+                switch.removeChild(node)
+        self.original.clear()
+        self.moving = False
+
+    def update(self):
+        try:
+            qt = QtWidgets.QApplication
+            if App.ActiveDocument != self.doc:
+                self.stop()
+                return
+            buttons = qt.mouseButtons()
+            moving = bool(buttons & QtCore.Qt.MiddleButton and buttons & QtCore.Qt.LeftButton
+                          and qt.activeWindow() == Gui.getMainWindow()
+                          and not qt.activeModalWidget() and not Gui.activeDocument().getInEdit())
+            if moving == self.moving:
+                return
+            if not moving:
+                self.restore()
+                return
+            self.moving = True
+            for name, (switch, node) in self.items.items():
+                obj = self.doc.getObject(name)
+                old = switch.whichChild.getValue()
+                if (old >= 0 and obj.ViewObject.Visibility and obj.ViewObject.DisplayMode == "Shaded"
+                        and not obj.ViewObject.Transparency and not obj.InList):
+                    self.original[name] = old
+                    switch.addChild(node)
+                    switch.whichChild.setValue(switch.findChild(node))
+        except Exception:
+            App.Console.PrintError(traceback.format_exc())
+            self.stop()
+
+    def stop(self):
+        if not self.timer.isActive():
+            return
+        self.timer.stop()
+        App.removeDocumentObserver(self)
+        Gui._portal_mesh_preview = None
+        self.restore()
+        self.items.clear()
+        Gui.getMainWindow().statusBar().showMessage("已关闭旋转预览", 3000)
+
+    def slotChangedObject(self, obj, prop):
+        if obj.Document == self.doc and obj.Name in self.items and prop in ("Mesh", "Placement"):
+            self.stop()
+
+    def slotDeletedObject(self, obj):
+        if obj.Document == self.doc and obj.Name in self.items:
+            self.stop()
+
+    def slotDeletedDocument(self, doc):
+        if doc == self.doc:
+            self.stop()
+
+
+def _toggle_preview():
+    current = getattr(Gui, "_portal_mesh_preview", None)
+    if current is not None:
+        current.stop()
+        return
+    if not App.ActiveDocument:
+        Gui.getMainWindow().statusBar().showMessage("请先打开网格文档", 4000)
+        return
+    preview = _MeshPreview(App.ActiveDocument)
+    if preview.items:
+        Gui._portal_mesh_preview = preview
+        message = f"已启用 {len(preview.items)} 个网格的旋转预览。松手恢复原图，再次运行关闭。"
+    else:
+        message = "当前文档没有适用的独立网格，保留原始显示。"
+    Gui.getMainWindow().statusBar().showMessage(message, 6000)
+
+
+_toggle_preview()

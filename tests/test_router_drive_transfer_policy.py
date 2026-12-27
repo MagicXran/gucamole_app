@@ -10,6 +10,24 @@ from backend.models import AppCreateRequest
 from backend.vscode_policy_service import DEFAULT_PERMISSIONS
 
 
+@pytest.fixture(autouse=True)
+def _restore_router_modules():
+    import backend
+
+    names = ("database", "auth", "audit", "guacamole_service", "resource_pool_service",
+             "script_profiles", "router", "admin_router")
+    # import_module also binds submodules on the parent package.
+    missing = object()
+    saved = [(mapping, key, mapping.get(key, missing)) for name in names
+             for mapping, key in ((sys.modules, f"backend.{name}"), (vars(backend), name))]
+    yield
+    for mapping, key, value in saved:
+        if value is missing:
+            mapping.pop(key, None)
+        else:
+            mapping[key] = value
+
+
 def _load_router_module(
     app_disable_download,
     app_disable_upload,

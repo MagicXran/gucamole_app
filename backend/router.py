@@ -159,6 +159,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
 
     # Drive redirection 全局配置
     guacamole_cfg = CONFIG.get("guacamole", {})
+    webrtc_cfg = CONFIG.get("webrtc") or {}
     drive_cfg = guacamole_cfg.get("drive", {})
     client_name = _build_rdp_client_name(
         guacamole_cfg.get("client_name", _DEFAULT_CLIENT_NAME)
@@ -172,6 +173,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
 
     connections = {}
     errors: dict[str, str] = {}
+    from backend.webrtc_router import is_sidecar_mapped_alias
     for app in apps:
         connection_name = f"app_{app['id']}"
         # Per-user 隔离: /drive/portal_u{user_id}
@@ -258,6 +260,41 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
                 keyboard_layout=app.get("keyboard_layout") or None,
             )
             connections.update(conn)
+            mapped_rtc_alias = is_sidecar_mapped_alias(remote_app, webrtc_cfg)
+            if mapped_rtc_alias:
+                rtc_conn = GuacamoleCrypto.build_rdp_connection(
+                    name=f"{connection_name}_rtc",
+                    hostname=app["hostname"],
+                    port=app["port"],
+                    username=app.get("rdp_username") or "",
+                    password=app.get("rdp_password") or "",
+                    domain=app.get("domain") or "",
+                    security=app.get("security") or "nla",
+                    ignore_cert=bool(app.get("ignore_cert", True)),
+                    client_name=client_name,
+                    remote_app=f"||{mapped_rtc_alias}",
+                    remote_app_dir=f"\\\\tsclient\\{drive_name}" if drive_enabled else remote_app_dir,
+                    remote_app_args="",
+                    enable_drive=drive_enabled,
+                    drive_name=drive_name,
+                    drive_path=user_drive_path,
+                    create_drive_path=drive_create,
+                    disable_download=app_disable_download,
+                    disable_upload=app_disable_upload,
+                    color_depth=app.get("color_depth"),
+                    disable_gfx=bool(app.get("disable_gfx", 1)),
+                    resize_method=app.get("resize_method") or "display-update",
+                    enable_wallpaper=bool(app.get("enable_wallpaper", 0)),
+                    enable_font_smoothing=bool(app.get("enable_font_smoothing", 1)),
+                    disable_copy=disable_copy,
+                    disable_paste=disable_paste,
+                    enable_audio=enable_audio,
+                    enable_audio_input=enable_audio_input,
+                    enable_printing=enable_printing,
+                    timezone=app.get("timezone") or None,
+                    keyboard_layout=app.get("keyboard_layout") or None,
+                )
+                connections.update(rtc_conn)
         except (VscodePolicyError, ValueError, TypeError, KeyError, UnicodeError) as exc:
             errors[connection_name] = str(exc)
             logger.warning("跳过无效受限连接: app_id=%s reason=%s", app.get("id"), exc)
@@ -327,90 +364,210 @@ async def launch_app(
             pool_id=decision.get("pool_id"),
         )
 
-    # 构建该用户所有可用成员的连接参数；token 继续按用户复用
+    # 构建该用户所有可用成员的连接参数；同时检查是否命中 WebRTC 3D 流化引擎
+    member_app_id = int(decision["member_app_id"])
     connection_name = str(decision["connection_name"])
-    connections, connection_errors = _build_all_connections_with_errors(user.user_id)
-    if connection_name not in connections:
-        failure_reason = connection_errors.get(connection_name, "连接构建异常")
-        pool_service.mark_runtime_launch_failure(int(decision["member_app_id"]), failure_reason)
-        if decision.get("queue_id"):
-            pool_service.requeue_after_launch_failure(
-                queue_id=int(decision["queue_id"]),
-                last_error=failure_reason,
-            )
-        client_ip = request.client.host if request.client else "unknown"
-        log_action(
-            user_id=user.user_id,
-            username=user.username,
-            action="launch_blocked_by_security_policy",
-            target_type="app",
-            target_id=int(decision["member_app_id"]),
-            target_name=str(decision["requested_app_name"]),
-            detail={"reason": failure_reason},
-            ip_address=client_ip,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=failure_reason,
-        )
+    app_meta = db.execute_query(
+        """
+        SELECT id, name, hostname, remote_app, remote_app_dir, remote_app_args,
+               security_mode, disable_copy, disable_paste, disable_download, disable_upload,
+               stream_engine, gpu_policy, allow_guac_fallback, stream_agent_id, max_fps, color_sampling
+        FROM remote_app
+        WHERE id = %(aid)s
+        LIMIT 1
+        """,
+        {"aid": member_app_id},
+        fetch_one=True,
+    ) or {}
 
-    # 4. 复用或创建 session → 拿 URL
-    #    动态跟随请求的 Host，确保 redirect 指向客户端实际访问的地址
-    host = request.headers.get("host") or request.headers.get("x-forwarded-host", "")
-    scheme = request.headers.get("x-forwarded-proto", "http")
-    dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
+    stream_engine = str(app_meta.get("stream_engine") or "guacamole").strip().lower()
+    allow_guac_fallback = bool(app_meta.get("allow_guac_fallback", 1))
+    requested_mode = str(req.launch_mode if req else "auto").strip().lower()
+    webrtc_cfg = CONFIG.get("webrtc") or {}
+    webrtc_enabled = webrtc_cfg.get("enabled", True) is not False
+    allow_all_trial = webrtc_cfg.get("allow_all_apps_trial") is True
+    active_engine = "guacamole"
+    active_tier: str | None = None
+    fallback_notice = ""
+    session_id = str(uuid.uuid4())
+    redirect_url = ""
 
-    guac_username = f"portal_u{user.user_id}"
-    try:
-        redirect_url = await guac_service.launch_connection(
-            username=guac_username,
-            connections=connections,
-            target_connection_name=connection_name,
-            external_url=dynamic_external_url,
+    try_enhanced = webrtc_enabled and (
+        (requested_mode == "enhanced" and (allow_all_trial or stream_engine in ("webrtc", "auto")))
+        or (requested_mode == "auto" and stream_engine in ("webrtc", "auto"))
+    )
+
+    if try_enhanced:
+        from backend.webrtc_router import (
+            TIER_GUACAMOLE_FALLBACK,
+            StreamSessionBinding,
+            is_sidecar_mapped_alias,
+            managed_remoteapp_alias,
+            signaling_hub,
         )
-    except Exception as exc:
-        pool_service.mark_runtime_launch_failure(int(decision["member_app_id"]), str(exc))
-        if decision.get("queue_id"):
-            pool_service.requeue_after_launch_failure(
-                queue_id=int(decision["queue_id"]),
-                last_error=str(exc),
+        agent = signaling_hub.resolve_agent(
+            stream_agent_id=app_meta.get("stream_agent_id"),
+            hostname=app_meta.get("hostname"),
+        )
+        raw_remote_app = str(app_meta.get("remote_app") or "").strip()
+        sidecar_alias = managed_remoteapp_alias(raw_remote_app, webrtc_cfg)
+        mapped_alias = is_sidecar_mapped_alias(raw_remote_app, webrtc_cfg)
+        scoped_remoteapp = sidecar_alias is not None
+        sidecar_connection_name = f"{connection_name}_rtc" if mapped_alias else connection_name
+        if agent is not None or scoped_remoteapp:
+            active_engine = "webrtc"
+            active_tier = "CPU_WARP_SOFT" if scoped_remoteapp else agent.effective_tier
+            drive_cfg = CONFIG.get("guacamole", {}).get("drive", {})
+            disable_download = _resolve_transfer_policy(
+                app_meta.get("disable_download"),
+                bool(drive_cfg.get("disable_download", False)),
             )
-        logger.exception("启动 Guacamole 连接失败: app_id=%d", app_id)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="远程连接服务暂时不可用",
-        )
+            disable_upload = _resolve_transfer_policy(
+                app_meta.get("disable_upload"),
+                bool(drive_cfg.get("disable_upload", False)),
+            )
+            disable_copy = bool(app_meta.get("disable_copy", 0))
+            disable_paste = bool(app_meta.get("disable_paste", 0))
+            security_mode = str(app_meta.get("security_mode") or "restricted_remoteapp")
+            if security_mode == "restricted_remoteapp":
+                disable_copy = True
+                disable_paste = True
+                disable_download = True
+                disable_upload = True
+            signaling_hub.bind_session(
+                StreamSessionBinding(
+                    session_id=session_id,
+                    user_id=user.user_id,
+                    app_id=member_app_id,
+                    agent_id=f"session_{session_id}" if scoped_remoteapp else agent.agent_id,
+                    tier=active_tier,
+                    policy={
+                        "allow_clipboard_read": not disable_copy,
+                        "allow_clipboard_write": not disable_paste,
+                        "allow_upload": not disable_upload,
+                        "allow_download": not disable_download,
+                        "security_mode": security_mode,
+                    },
+                    app_launch={
+                        "remoteapp_sidecar": scoped_remoteapp,
+                        "sidecar_alias": sidecar_alias,
+                        "sidecar_connection_name": sidecar_connection_name,
+                        "app_id": member_app_id,
+                        "app_name": str(app_meta.get("name") or decision["requested_app_name"]),
+                        "remote_app": raw_remote_app,
+                        "remote_app_dir": str(app_meta.get("remote_app_dir") or ""),
+                        "remote_app_args": str(app_meta.get("remote_app_args") or ""),
+                        "gpu_policy": str(app_meta.get("gpu_policy") or "preferred"),
+                        "max_fps": int(app_meta.get("max_fps") or 60),
+                        "color_sampling": str(app_meta.get("color_sampling") or "auto"),
+                        "allow_guac_fallback": allow_guac_fallback,
+                    },
+                )
+            )
+            redirect_url = f"/stream.html?session_id={session_id}"
+        elif stream_engine == "webrtc" and not allow_guac_fallback:
+            failure_reason = "高清交互节点当前离线，且该应用已禁用极速直连回退"
+            pool_service.mark_runtime_launch_failure(member_app_id, failure_reason)
+            if decision.get("queue_id"):
+                pool_service.requeue_after_launch_failure(
+                    queue_id=int(decision["queue_id"]),
+                    last_error=failure_reason,
+                )
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=failure_reason)
+        else:
+            active_tier = TIER_GUACAMOLE_FALLBACK
+            if requested_mode == "enhanced":
+                fallback_notice = "当前应用节点暂未接入高清交互通道，已自动切换至极速直连模式"
+
+    if active_engine == "guacamole":
+        connections, connection_errors = _build_all_connections_with_errors(user.user_id)
+        if connection_name not in connections:
+            failure_reason = connection_errors.get(connection_name, "连接构建异常")
+            pool_service.mark_runtime_launch_failure(member_app_id, failure_reason)
+            if decision.get("queue_id"):
+                pool_service.requeue_after_launch_failure(
+                    queue_id=int(decision["queue_id"]),
+                    last_error=failure_reason,
+                )
+            client_ip = request.client.host if request.client else "unknown"
+            log_action(
+                user_id=user.user_id,
+                username=user.username,
+                action="launch_blocked_by_security_policy",
+                target_type="app",
+                target_id=member_app_id,
+                target_name=str(decision["requested_app_name"]),
+                detail={"reason": failure_reason},
+                ip_address=client_ip,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=failure_reason,
+            )
+
+        # 4. 复用或创建 session → 拿 URL
+        #    动态跟随请求的 Host，确保 redirect 指向客户端实际访问的地址
+        host = request.headers.get("host") or request.headers.get("x-forwarded-host", "")
+        scheme = request.headers.get("x-forwarded-proto", "http")
+        dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
+
+        guac_username = f"portal_u{user.user_id}"
+        try:
+            redirect_url = await guac_service.launch_connection(
+                username=guac_username,
+                connections=connections,
+                target_connection_name=connection_name,
+                external_url=dynamic_external_url,
+            )
+        except Exception as exc:
+            pool_service.mark_runtime_launch_failure(member_app_id, str(exc))
+            if decision.get("queue_id"):
+                pool_service.requeue_after_launch_failure(
+                    queue_id=int(decision["queue_id"]),
+                    last_error=str(exc),
+                )
+            logger.exception("启动 Guacamole 连接失败: app_id=%d", app_id)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="远程连接服务暂时不可用",
+            )
 
     # 5. 审计: 启动应用
     client_ip = request.client.host if request.client else "unknown"
     log_action(
         user_id=user.user_id, username=user.username, action="launch_app",
         target_type="app",
-        target_id=int(decision["member_app_id"]),
+        target_id=member_app_id,
         target_name=str(decision["requested_app_name"]),
+        detail={"engine": active_engine, "tier": active_tier},
         ip_address=client_ip,
     )
 
     # 6. 创建活跃会话记录 (实时监控 + 资源池占用)
-    session_id = str(uuid.uuid4())
     try:
         inserted = db.execute_update(
             """
-            INSERT INTO active_session (session_id, user_id, app_id, pool_id, queue_id, last_activity_at)
-            VALUES (%(sid)s, %(uid)s, %(aid)s, %(pid)s, %(qid)s, NOW())
+            INSERT INTO active_session
+                (session_id, user_id, app_id, pool_id, queue_id, active_engine, active_tier, last_activity_at)
+            VALUES (%(sid)s, %(uid)s, %(aid)s, %(pid)s, %(qid)s, %(engine)s, %(tier)s, NOW())
             """,
             {
                 "sid": session_id,
                 "uid": user.user_id,
-                "aid": int(decision["member_app_id"]),
+                "aid": member_app_id,
                 "pid": decision.get("session_pool_id"),
                 "qid": decision.get("queue_id"),
+                "engine": active_engine,
+                "tier": active_tier,
             },
         )
         if inserted <= 0:
             raise RuntimeError("active_session 未写入")
     except Exception as exc:
-        pool_service.mark_runtime_launch_failure(int(decision["member_app_id"]), str(exc))
+        if active_engine == "webrtc":
+            from backend.webrtc_router import signaling_hub
+            signaling_hub.release_session(session_id)
+        pool_service.mark_runtime_launch_failure(member_app_id, str(exc))
         logger.warning("插入 active_session 失败", exc_info=True)
         if decision.get("queue_id"):
             pool_service.requeue_after_launch_failure(
@@ -422,12 +579,12 @@ async def launch_app(
             detail="会话记录写入失败，请重试",
         )
 
-    pool_service.mark_runtime_launch_success(int(decision["member_app_id"]))
+    pool_service.mark_runtime_launch_success(member_app_id)
 
     if decision.get("queue_id"):
         pool_service.mark_queue_fulfilled(
             queue_id=int(decision["queue_id"]),
-            assigned_app_id=int(decision["member_app_id"]),
+            assigned_app_id=member_app_id,
         )
 
     return LaunchOrQueueResponse(
@@ -435,6 +592,9 @@ async def launch_app(
         redirect_url=redirect_url,
         connection_name=connection_name,
         session_id=session_id,
+        active_engine=active_engine,
+        active_tier=active_tier,
+        fallback_notice=fallback_notice,
         pool_id=decision.get("pool_id"),
         queue_id=int(decision.get("queue_id") or 0),
     )

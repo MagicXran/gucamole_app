@@ -82,3 +82,7 @@ cmake-build-*/
 Thumbs.db
 ~$*
 nul
+stream-agent/target/
+/target/
+frontend/js/rgb-lz4.js
+frontend/js/rgb-lz4.wasm

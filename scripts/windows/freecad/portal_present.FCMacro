@@ -1,0 +1,212 @@
+"""Single-window production launcher for fixed-1080p FreeCAD interactive streaming."""
+import os
+import re
+import runpy
+from pathlib import Path
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6.QtCore import QEvent, QObject, QTimer, QCoreApplication, Qt
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import QApplication, QMdiArea
+
+
+_HEAVY_ANNOTATION_PROXIES = frozenset({
+    "Label",
+    "LinearDimension",
+    "AngularDimension",
+    "Dimension",
+    "Text",
+    "DraftText",
+})
+
+
+class _MotionAnnotationLod(QObject):
+    """Temporarily hide expensive Draft switches while the 3D camera moves."""
+
+    THRESHOLD = 12
+    RESTORE_DELAY_MS = 360
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._window = parent
+        self._doc = None
+        self._pose = None
+        self._culled = []
+        self._scanned = False
+        self._camera_warned = False
+        self._restore_timer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.timeout.connect(self._restore)
+
+    @staticmethod
+    def _camera_pose(view):
+        try:
+            camera = view.getCameraNode()
+            zoom = camera.height if hasattr(camera, "height") else camera.heightAngle
+            # Exclude near/far clipping planes. Restoring labels can change these
+            # without a user gesture and must not start another hide/restore cycle.
+            return (tuple(camera.position.getValue().getValue()),
+                    tuple(camera.orientation.getValue().getValue()), zoom.getValue())
+        except Exception:
+            # Fallback when Pivy SWIG bindings are absent: parse camera IV text directly.
+            text = view.getCamera() if hasattr(view, "getCamera") else ""
+            lines = [ln.strip() for ln in text.splitlines()
+                     if ln.strip().startswith(("position ", "orientation ", "height ", "heightAngle "))]
+            return tuple(lines) if lines else None
+
+    def _collect_heavy_switches(self):
+        nodes = []
+        for obj in self._doc.Objects:
+            if obj.TypeId != "App::FeaturePython":
+                continue
+            if type(getattr(obj, "Proxy", None)).__name__ not in _HEAVY_ANNOTATION_PROXIES:
+                continue
+            vo = obj.ViewObject
+            sw = getattr(vo, "SwitchNode", None)
+            if sw is not None and vo.Visibility:
+                current = int(sw.whichChild.getValue())
+                if current >= 0:
+                    nodes.append((obj, sw, current))
+        return nodes
+
+    def _motion(self):
+        # Even a document with no labels should be scanned only once per gesture.
+        self._restore_timer.start(self.RESTORE_DELAY_MS)
+        if self._scanned:
+            return
+        self._scanned = True
+        nodes = self._collect_heavy_switches()
+        if len(nodes) >= self.THRESHOLD:
+            for obj, sw, current in nodes:
+                sw.whichChild.setValue(-1)
+                self._culled.append((obj.Name, obj, current))
+
+    def _restore(self):
+        self._restore_timer.stop()
+        self._scanned = False
+        saved, self._culled = self._culled, []
+        if not saved or self._doc not in App.listDocuments().values():
+            return
+        # A document/object can disappear during a gesture. Reacquire its live
+        # switch instead of retaining a pointer to a deleted Coin node.
+        for name, original, current in saved:
+            try:
+                obj = self._doc.getObject(name)
+                if obj is not original:
+                    continue
+                vo = getattr(obj, "ViewObject", None)
+                sw = getattr(vo, "SwitchNode", None)
+                if sw is not None and vo.Visibility and sw.whichChild.getValue() == -1:
+                    sw.whichChild.setValue(current)
+            except (AttributeError, RuntimeError, ReferenceError) as exc:
+                App.Console.PrintWarning(f"Portal Draft restore failed for {name}: {exc}\n")
+        if self._doc == App.activeDocument():
+            gui_doc = Gui.activeDocument()
+            view = gui_doc.activeView() if gui_doc is not None else None
+            if hasattr(view, "redraw"):
+                view.redraw()
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype not in (QEvent.Paint, QEvent.MouseButtonPress, QEvent.Wheel, QEvent.Hide):
+            return False
+        if not isinstance(obj, QOpenGLWidget) or obj.window() != self._window:
+            return False
+        if etype == QEvent.Hide:
+            self._pose = None
+            self._restore()
+            return False
+        doc = App.activeDocument()
+        if doc != self._doc:
+            self._restore()
+            self._doc, self._pose = doc, None
+        if doc is None:
+            return False
+        try:
+            gui_doc = Gui.activeDocument()
+            view = gui_doc.activeView() if gui_doc is not None else None
+            if not hasattr(view, "getCameraNode"):
+                return False  # Drawing sheet, start page, etc.
+            if etype == QEvent.Paint:
+                # Orbit inertia, view cube, keyboard, and wheel events routed
+                # through a parent can all move the camera without a held button.
+                pose = self._camera_pose(view)
+                previous, self._pose = self._pose, pose
+                if previous is not None and previous != pose:
+                    self._motion()
+            elif etype == QEvent.Wheel or event.button() in (Qt.MiddleButton, Qt.RightButton):
+                self._motion()
+        except (AttributeError, RuntimeError, ReferenceError, TypeError, ValueError) as exc:
+            if not self._camera_warned:
+                self._camera_warned = True
+                App.Console.PrintWarning(f"Portal camera sampling failed: {exc}\n")
+        return False
+
+
+def start_portal_present():
+    source = Path(start_portal_present.__code__.co_filename)
+    expected = Path(App.getHomePath()) / "bin" / "portal_present.FCMacro"
+    if (not source.is_absolute() or source.resolve() != expected.resolve()
+            or expected.parent.parent.name.lower() != "freecad-lab"):
+        raise RuntimeError("Unexpected provider location")
+    if (not re.fullmatch("[0-9a-f]{32}", os.environ.get("PORTAL_PRESENT_LAB", ""))
+            or os.environ.get("GALLIUM_DRIVER") != "d3d12"
+            or os.environ.get("D3D_ALWAYS_SOFTWARE") != "1"
+            or os.environ.get("LIBGL_ALWAYS_SOFTWARE") != "1"):
+        raise RuntimeError("Expected isolated live software rendering")
+
+    provider = runpy.run_path(str(expected.with_name("qt_present_lab.py")))["PresentLab"]
+    if getattr(provider, "layout", None) != "PRESENT2":
+        raise RuntimeError("Expected the top-down Mesa publisher")
+
+    general = App.ParamGet("User parameter:BaseApp/Preferences/General")
+    general.SetString("FileOpenSavePath", "U:/")
+    App.ParamGet("User parameter:BaseApp/Preferences/Dialog").SetBool("DontUseNativeDialog", True)
+    App.ParamGet("User parameter:BaseApp/Preferences/View").SetInt("RenderCache", 1)
+
+    window = Gui.getMainWindow()
+    if hasattr(window, "_portal_present"):
+        raise RuntimeError("Window already registered")
+    if App.activeDocument() is None:
+        App.newDocument("Untitled")
+    window.showNormal()
+    window.setFixedSize(1920, 1080)
+    window._portal_present = None
+
+    # Install motion LOD filter for heavy 3D Draft annotation scenes
+    app_inst = QApplication.instance()
+    if app_inst is not None and not hasattr(window, "_portal_motion_lod"):
+        lod = _MotionAnnotationLod(window)
+        app_inst.installEventFilter(lod)
+        window._portal_motion_lod = lod
+
+    def attach(attempt=0):
+        areas = window.findChildren(QMdiArea)
+        documents = [area.activeSubWindow() for area in areas
+                     if area.isVisible() and area.activeSubWindow() is not None]
+        widgets = [w for w in window.findChildren(QOpenGLWidget)
+                   if w.isVisible() and w.window() == window
+                   and len(documents) == 1 and documents[0].isAncestorOf(w)]
+        if not widgets and attempt < 120:
+            QTimer.singleShot(100, lambda: attach(attempt + 1))
+            return
+        if len(widgets) != 1:
+            raise RuntimeError("Expected exactly one active FreeCAD GL surface")
+        surface = window.windowHandle()
+        if not surface or (surface.width(), surface.height(), surface.devicePixelRatio()) != (1920, 1080, 1):
+            raise RuntimeError("Expected a 1920x1080 physical application window")
+        publisher = provider(window, widgets[0])
+        window._portal_present = publisher
+        QCoreApplication.instance().aboutToQuit.connect(publisher.close)
+        try:
+            Gui.activeDocument().activeView().viewAxonometric()
+            Gui.activeDocument().activeView().redraw()
+        except (AttributeError, RuntimeError) as exc:
+            App.Console.PrintWarning(f"Portal initial view failed: {exc}\n")
+        window.update()
+
+    QTimer.singleShot(0, attach)
+
+
+start_portal_present()

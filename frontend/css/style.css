@@ -170,6 +170,101 @@ body {
     padding: 0.18rem 0.55rem;
 }
 
+.app-card__pill--trial {
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 500;
+}
+
+.app-card__mode-actions {
+    margin-top: 0.7rem;
+    display: flex;
+    justify-content: center;
+    gap: 0.45rem;
+}
+
+.app-card__mode-btn {
+    border: 1px solid #d0d7e2;
+    background: #f8fafc;
+    color: #334155;
+    border-radius: 999px;
+    padding: 0.28rem 0.72rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.app-card__mode-btn:hover {
+    border-color: #1a73e8;
+    color: #1a73e8;
+}
+
+.app-card__mode-btn--primary {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #fff;
+}
+
+.app-card__mode-btn--enhanced {
+    background: #1a73e8;
+    border-color: #1a73e8;
+    color: #fff;
+}
+
+.launch-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.launch-mode-switch__label {
+    font-size: 0.85rem;
+    color: #475569;
+    white-space: nowrap;
+}
+
+.launch-mode-switch__track {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: #e2e8f0;
+}
+
+.launch-mode-switch__btn {
+    border: none;
+    background: transparent;
+    color: #475569;
+    padding: 0.34rem 0.85rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s;
+}
+
+.launch-mode-switch__btn--active {
+    background: #1a73e8;
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(26, 115, 232, 0.28);
+}
+
+.launch-mode-switch__trial {
+    font-style: normal;
+    font-size: 0.68rem;
+    padding: 0.06rem 0.34rem;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.2);
+    color: #b45309;
+    margin-left: 2px;
+}
+
+.launch-mode-switch__btn--active .launch-mode-switch__trial {
+    background: rgba(255, 255, 255, 0.25);
+    color: #fff;
+}
+
 /* Loading / Empty / Error */
 .loading,
 .empty {

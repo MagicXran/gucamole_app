@@ -3,13 +3,38 @@ var _launchLock = {};
 var _queueTickets = {};
 var _queuePollers = {};
 var _queueRenderTicker = 0;
+var _launchModeKey = 'portal_preferred_launch_mode';
+var _lastApps = [];
+
+function getPreferredLaunchMode() {
+    try {
+        return localStorage.getItem(_launchModeKey) === 'enhanced' ? 'enhanced' : 'fast';
+    } catch (e) {
+        return 'fast';
+    }
+}
+
+function setPreferredLaunchMode(mode) {
+    var next = mode === 'enhanced' ? 'enhanced' : 'fast';
+    try { localStorage.setItem(_launchModeKey, next); } catch (e) {}
+    syncLaunchModeButtons();
+    if (_lastApps && _lastApps.length) renderCards(_lastApps);
+}
+
+function syncLaunchModeButtons() {
+    var active = getPreferredLaunchMode();
+    document.querySelectorAll('.launch-mode-switch__btn').forEach(function(btn) {
+        btn.classList.toggle('launch-mode-switch__btn--active', btn.getAttribute('data-launch-mode') === active);
+    });
+}
 
 function _getQueueUi() {
     return window.PortalQueueUI || null;
 }
 
-async function launchApp(appId, appName, poolId) {
-    await _launchWithWindow(appId, appName, poolId, null, false);
+async function launchApp(appId, appName, poolId, launchMode) {
+    var mode = (launchMode === 'fast' || launchMode === 'enhanced') ? launchMode : getPreferredLaunchMode();
+    await _launchWithWindow(appId, appName, poolId, null, false, mode);
 }
 
 function _openLaunchWindow() {
@@ -68,12 +93,19 @@ function _renderGuacWindow(win, appName, data) {
         return;
     }
     var safeName = escapeHtml(appName);
+    var noticeBanner = '';
+    if (data && data.fallback_notice) {
+        noticeBanner = 'var _fbNotice=' + JSON.stringify(String(data.fallback_notice)) + ';' +
+            'var _fbEl=document.createElement(\"div\");' +
+            '_fbEl.setAttribute(\"style\",\"position:fixed;top:12px;right:12px;z-index:2147483646;padding:8px 14px;border-radius:8px;background:rgba(15,23,42,.92);color:#e2e8f0;font:12px/1.4 -apple-system,BlinkMacSystemFont,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;border:1px solid rgba(56,189,248,.4)\");' +
+            '_fbEl.textContent=_fbNotice;document.body.appendChild(_fbEl);setTimeout(function(){_fbEl.remove();},6000);';
+    }
 
     win.document.open();
     win.document.write(
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>' + safeName + '</title><style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>' +
         '<iframe id="guac" src="' + escapeHtml(data.redirect_url) + '" style="width:100vw;height:100vh;border:none" allow="clipboard-read;clipboard-write" onload="this.focus()"></iframe>' +
-        '<script>' +
+        '<script>' + noticeBanner +
         'var f=document.getElementById(\"guac\");' +
         'document.body.addEventListener(\"click\",function(){f.focus()});' +
         'document.addEventListener(\"keydown\",function(e){if(document.activeElement!==f){e.preventDefault();f.focus();}},true);' +
@@ -249,7 +281,7 @@ async function resumeQueuedLaunch(queueId) {
         showError('弹窗被浏览器拦截，请允许本站弹出窗口');
         return;
     }
-    await _launchWithWindow(ticket.appId, ticket.appName, ticket.poolId, queueId, true);
+    await _launchWithWindow(ticket.appId, ticket.appName, ticket.poolId, queueId, true, ticket.launchMode || getPreferredLaunchMode());
 }
 
 function _startQueuePolling(queueId) {
@@ -299,11 +331,19 @@ async function _pollQueueStatus(queueId) {
     } catch (e) {}
 }
 
-async function _launchWithWindow(appId, appName, poolId, queueId, skipLock) {
+function _endLaunchSession(sessionId) {
+    if (!sessionId) return;
+    navigator.sendBeacon('/api/monitor/session-end', new Blob(
+        [JSON.stringify({ session_id: sessionId })], { type: 'application/json' }
+    ));
+}
+
+async function _launchWithWindow(appId, appName, poolId, queueId, skipLock, launchMode) {
     if (!skipLock) {
         if (_launchLock[appId] && Date.now() - _launchLock[appId] < 3000) return;
         _launchLock[appId] = Date.now();
     }
+    var mode = (launchMode === 'fast' || launchMode === 'enhanced') ? launchMode : getPreferredLaunchMode();
 
     var win = queueId ? (_queueTickets[queueId] && _queueTickets[queueId].win) : null;
     if (!win || win.closed) {
@@ -316,18 +356,18 @@ async function _launchWithWindow(appId, appName, poolId, queueId, skipLock) {
     }
 
     var safeName = escapeHtml(appName);
-    _renderLoadingWindow(win, safeName + ' - 加载中...', queueId ? ('正在接入 ' + safeName + ' ...') : ('正在启动 ' + safeName + '...'));
+    var loadingText = queueId ? ('正在接入 ' + safeName + ' ...') : (mode === 'enhanced' ? ('正在以高清交互模式启动 ' + safeName + '...') : ('正在以极速直连模式启动 ' + safeName + '...'));
+    _renderLoadingWindow(win, safeName + ' - 加载中...', loadingText);
 
     try {
         var headers = authHeaders();
-        var body = null;
-        if (queueId) {
-            headers = {
-                'Authorization': headers.Authorization,
-                'Content-Type': 'application/json',
-            };
-            body = JSON.stringify({ queue_id: queueId });
-        }
+        headers = {
+            'Authorization': headers.Authorization,
+            'Content-Type': 'application/json',
+        };
+        var payload = { launch_mode: mode };
+        if (queueId) payload.queue_id = queueId;
+        var body = JSON.stringify(payload);
         var resp = await fetch(API_BASE + '/launch/' + appId, {
             method: 'POST',
             headers: headers,
@@ -345,6 +385,7 @@ async function _launchWithWindow(appId, appName, poolId, queueId, skipLock) {
                 appId: appId,
                 appName: appName,
                 poolId: data.pool_id || poolId || 0,
+                launchMode: mode,
                 position: data.position || 0,
                 status: data.status,
                 win: win,
@@ -358,7 +399,32 @@ async function _launchWithWindow(appId, appName, poolId, queueId, skipLock) {
         } else if (data.queue_id) {
             _removeQueueTicket(data.queue_id);
         }
-        _renderGuacWindow(win, appName, data);
+        if (win.closed) {
+            _endLaunchSession(data.session_id);
+            return;
+        }
+        // Only carry the explicit drawing mode, never arbitrary portal parameters.
+        var _launchParams = new URLSearchParams(window.location.search);
+        var workerDraw = _launchParams.get('rgbDraw') === 'worker';
+        var hybridMode = !workerDraw && _launchParams.get('hybrid') === '1';
+        if (data.active_engine === 'webrtc' && data.session_id &&
+            data.redirect_url === '/stream.html?session_id=' + encodeURIComponent(data.session_id)) {
+            // A real URL survives refresh. Only a closed popup should release the slot.
+            var modeQuery = workerDraw ? '&rgbDraw=worker' : (hybridMode ? '&hybrid=1' : '');
+            win.location.replace(data.redirect_url + modeQuery);
+            var closeWatcher = setInterval(function () {
+                if (!win.closed) return;
+                clearInterval(closeWatcher);
+                var remoteapp = document.getElementById('remoteapp-' + data.session_id);
+                if (remoteapp) remoteapp.remove();
+                _endLaunchSession(data.session_id);
+            }, 1000);
+        } else if (workerDraw) {
+            _endLaunchSession(data.session_id);
+            throw new Error('未获得指定的 WebRTC 会话，整窗 RGB v2 直绘已停止，未切换到 RDP。');
+        } else {
+            _renderGuacWindow(win, appName, data);
+        }
     } catch (e) {
         var safeMsg = escapeHtml(e.message || '未知错误');
         win.document.open();
@@ -374,13 +440,16 @@ async function _launchWithWindow(appId, appName, poolId, queueId, skipLock) {
 }
 
 function renderCards(apps) {
+    _lastApps = apps || [];
+    syncLaunchModeButtons();
+    var preferredMode = getPreferredLaunchMode();
     var grid = document.getElementById('app-grid');
     grid.innerHTML = '';
 
-    apps.forEach(function(app) {
+    _lastApps.forEach(function(app) {
         var card = document.createElement('div');
         card.className = 'app-card' + ((!app.has_capacity || app.queued_count > 0) ? ' app-card--busy' : '');
-        card.onclick = function() { launchApp(app.id, app.name, app.pool_id || 0); };
+        card.onclick = function() { launchApp(app.id, app.name, app.pool_id || 0, preferredMode); };
 
         var icon = ICON_MAP[app.icon] || ICON_MAP['desktop'];
         var appLabel = app.launch_target_label || (app.pool_id ? '容量池' : '独立运行');
@@ -395,7 +464,7 @@ function renderCards(apps) {
 
         var protoDiv = document.createElement('div');
         protoDiv.className = 'app-card__protocol';
-        protoDiv.textContent = app.protocol.toUpperCase() + ' \u00B7 ' + appLabel;
+        protoDiv.textContent = appLabel;
 
         var statsDiv = document.createElement('div');
         statsDiv.className = 'app-card__stats';
@@ -411,10 +480,48 @@ function renderCards(apps) {
         statsDiv.appendChild(activePill);
         statsDiv.appendChild(queuePill);
 
+        if (app.supports_enhanced !== false) {
+            var trialPill = document.createElement('span');
+            trialPill.className = 'app-card__pill app-card__pill--trial';
+            trialPill.textContent = app.enhanced_ready ? '高清交互可用·试用' : '可试用·自动回退';
+            statsDiv.appendChild(trialPill);
+        }
+
+        var modeActions = document.createElement('div');
+        modeActions.className = 'app-card__mode-actions';
+        modeActions.onclick = function(e) { e.stopPropagation(); };
+
+        var fastBtn = document.createElement('button');
+        fastBtn.type = 'button';
+        fastBtn.className = 'app-card__mode-btn' + (preferredMode === 'fast' ? ' app-card__mode-btn--primary' : '');
+        fastBtn.textContent = '极速直连';
+        fastBtn.onclick = function() { launchApp(app.id, app.name, app.pool_id || 0, 'fast'); };
+        modeActions.appendChild(fastBtn);
+
+        if (app.supports_enhanced !== false) {
+            var enhBtn = document.createElement('button');
+            enhBtn.type = 'button';
+            enhBtn.className = 'app-card__mode-btn' + (preferredMode === 'enhanced' ? ' app-card__mode-btn--enhanced' : '');
+            enhBtn.textContent = '高清交互(试用)';
+            enhBtn.title = app.enhanced_ready ? '高帧率实时交互，静止自动无损精修' : '当前节点暂未接入高清交互通道，启动时将自动切换至极速直连';
+            enhBtn.onclick = function() { launchApp(app.id, app.name, app.pool_id || 0, 'enhanced'); };
+            modeActions.appendChild(enhBtn);
+        }
+
         card.appendChild(iconSpan);
         card.appendChild(nameDiv);
         card.appendChild(protoDiv);
         card.appendChild(statsDiv);
+        card.appendChild(modeActions);
         grid.appendChild(card);
     });
 }
+
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.launch-mode-switch__btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            setPreferredLaunchMode(btn.getAttribute('data-launch-mode'));
+        });
+    });
+    syncLaunchModeButtons();
+});

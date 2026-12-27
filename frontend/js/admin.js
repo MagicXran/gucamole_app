@@ -385,12 +385,33 @@ function buildMonitorSessionStatusMeta(status) {
     };
 }
 
+function buildMonitorSessionEngineTag(session) {
+    var engine = String(session.active_engine || 'guacamole').trim().toLowerCase();
+    var tier = String(session.active_tier || '').trim();
+    var tierMap = {
+        GPU_HW_ZEROCOPY: 'GPU硬编',
+        GPU_RENDER_CPU_ENC: 'GPU+软编',
+        CPU_WARP_SOFT: 'CPU加速',
+        GUACAMOLE_RDP_FALLBACK: 'RDP兜底',
+    };
+    var engineLabel = engine === 'webrtc' ? 'WebRTC' : 'Guacamole';
+    if (tier) {
+        return engineLabel + ' · ' + (tierMap[tier] || tier);
+    }
+    return engine === 'webrtc' ? engineLabel : '';
+}
+
 function buildMonitorSessionRowViewModel(session) {
     var statusMeta = buildMonitorSessionStatusMeta(session.status);
+    var engineTag = buildMonitorSessionEngineTag(session);
+    var appLabel = session.app_name || '';
+    if (engineTag) {
+        appLabel = appLabel + ' [' + engineTag + ']';
+    }
     return {
         sessionId: session.session_id,
         userLabel: session.display_name || session.username || '',
-        appName: session.app_name || '',
+        appName: appLabel,
         startedAt: session.started_at || '',
         durationText: formatDuration(session.duration_seconds),
         lastHeartbeat: session.last_heartbeat || '',

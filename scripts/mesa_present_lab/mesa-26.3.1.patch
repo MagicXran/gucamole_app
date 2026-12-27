@@ -1,0 +1,280 @@
+--- a/src/gallium/frontends/wgl/stw_framebuffer.c
++++ b/src/gallium/frontends/wgl/stw_framebuffer.c
+@@ -48,4 +48,34 @@
+
+
++/* Disposable test build. Only counts events on the calling GUI thread;
++ * no handle or image is returned, no cross-process enumeration. */
++static __declspec(thread) UINT_PTR lab_window;
++static __declspec(thread) uint64_t lab_ticks[16];
++
++__declspec(dllexport) int
++portal_trace_begin(HWND window)
++{
++   DWORD pid = 0;
++   if (!window || GetWindowThreadProcessId(window, &pid) != GetCurrentThreadId() ||
++       pid != GetCurrentProcessId())
++      return 0;
++   lab_window = (UINT_PTR)window;
++   memset(lab_ticks, 0, sizeof(lab_ticks));
++   return 1;
++}
++
++__declspec(dllexport) uint64_t
++portal_trace_counter(unsigned i)
++{
++   return i < 16 ? lab_ticks[i] : 0;
++}
++
++void
++portal_trace_hit(HWND hwnd, unsigned n, uint64_t value)
++{
++   if ((UINT_PTR)hwnd == lab_window && hwnd && n < 16)
++      lab_ticks[n] += value;
++}
++
+ /**
+  * Search the framebuffer with the matching HWND while holding the
+@@ -655,4 +685,7 @@
+                                struct pipe_resource *res)
+ {
++   if (fb->width == 1920 && fb->height == 1080)
++      portal_trace_hit(fb->hWnd, 0, 1);
++   portal_trace_hit(fb->hWnd, fb->winsys_framebuffer ? 1 : 2, 1);
+    if (fb->winsys_framebuffer) {
+       int interval = fb->swap_interval == -1 ? stw_dev->swap_interval : fb->swap_interval;
+--- a/src/gallium/drivers/d3d12/d3d12_screen.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_screen.cpp
+@@ -689,4 +689,7 @@
+ }
+
++#ifdef _WIN32
++extern "C" void portal_trace_hit(HWND, unsigned, uint64_t);
++#endif
+ static void
+ d3d12_flush_frontbuffer(struct pipe_screen * pscreen,
+@@ -742,4 +745,8 @@
+                         transfer->box.width, transfer->box.height,
+                         (const uint8_t*)res_map, transfer->stride, 0, 0);
++#ifdef _WIN32
++         portal_trace_hit(WindowFromDC((HDC)winsys_drawable_handle), 7, 1);
++         portal_trace_hit(WindowFromDC((HDC)winsys_drawable_handle), 8, transfer->stride);
++#endif
+          pipe_texture_unmap(pctx, transfer);
+       }
+--- a/src/gallium/winsys/d3d12/wgl/d3d12_wgl_framebuffer.cpp
++++ b/src/gallium/winsys/d3d12/wgl/d3d12_wgl_framebuffer.cpp
+@@ -307,4 +307,185 @@
+ }
+
++#include "util/os_time.h"
++extern "C" void portal_trace_hit(HWND, unsigned, uint64_t);
++// Diagnostic only. One unshared presenter on the owning application's GUI thread.
++#include <memory>
++#include <mutex>
++struct PortalSlot {
++   std::mutex pin;
++   ComPtr<ID3D12Resource> bytes;
++   ComPtr<ID3D12CommandAllocator> pool;
++   ComPtr<ID3D12GraphicsCommandList> list;
++   uint64_t seq = 0;
++};
++struct PortalLab {
++   HANDLE signal = nullptr;
++   std::mutex access, consumer;
++   PortalSlot slot[2];
++   ComPtr<ID3D12Fence> done;
++   uint64_t issued = 0, copied = 0;
++   bool failed = false;
++   UINT pitch = 0;
++   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
++   const struct d3d12_wgl_framebuffer *owner = nullptr;
++   D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
++   bool init(struct d3d12_wgl_framebuffer *fb, D3D12_RESOURCE_DESC desc) {
++      auto dev = fb->screen->dev;
++      format = desc.Format;
++      if (format != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
++      if (desc.Width != 1920 || desc.Height != 1080 || desc.SampleDesc.Count != 1) return false;
++      uint64_t size = 0;
++      dev->GetCopyableFootprints(&desc,0,1,0,&footprint,nullptr,nullptr,&size);
++      pitch = footprint.Footprint.RowPitch;
++      if (pitch != 7680 || footprint.Offset || size != 8294400) return false;
++      D3D12_HEAP_PROPERTIES heap = {};
++      heap.Type = D3D12_HEAP_TYPE_READBACK;
++      heap.CreationNodeMask = heap.VisibleNodeMask = 1;
++      D3D12_RESOURCE_DESC read = {};
++      read.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++      read.Width = size;
++      read.Height = read.DepthOrArraySize = read.MipLevels = read.SampleDesc.Count = 1;
++      read.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++      if (FAILED(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&done)))) return false;
++      for (auto &s:slot) {
++         if (FAILED(dev->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&read,D3D12_RESOURCE_STATE_COPY_DEST,
++                                                nullptr,IID_PPV_ARGS(&s.bytes)))) return false;
++         if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&s.pool)))) return false;
++         if (FAILED(dev->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,s.pool.Get(),nullptr,IID_PPV_ARGS(&s.list)))) return false;
++         if (FAILED(s.list->Close())) return false;
++      }
++      owner = fb;
++      return true;
++   }
++   void submit(struct d3d12_wgl_framebuffer *fb) {
++      std::lock_guard<std::mutex> state(access);
++      auto &target = slot[issued % 2];
++      std::lock_guard<std::mutex> reuse(target.pin);
++      failed = !push(fb, target);
++   }
++   bool push(struct d3d12_wgl_framebuffer *fb, PortalSlot &s) {
++      UINT ix = fb->swapchain->GetCurrentBackBufferIndex();
++      if (ix >= num_buffers || !fb->buffers[ix] || fb->single_buffered) return false;
++      auto src = d3d12_resource_resource(d3d12_resource(fb->buffers[ix]));
++      auto desc = GetDesc(src);
++      if (!owner && !init(fb,desc)) return false;
++      if (owner!=fb || desc.Width!=1920 || desc.Height!=1080 || desc.Format!=format) return false;
++      const auto value=done->GetCompletedValue();
++      if (value==UINT64_MAX || s.seq>value) return false;
++      if (FAILED(s.pool->Reset()) || FAILED(s.list->Reset(s.pool.Get(),nullptr))) return false;
++      D3D12_RESOURCE_BARRIER change={};
++      change.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++      change.Transition.pResource=src;
++      change.Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;
++      change.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
++      s.list->ResourceBarrier(1,&change);
++      D3D12_TEXTURE_COPY_LOCATION from={},to={};
++      from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++      from.pResource=src;
++      to.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++      to.pResource=s.bytes.Get();
++      to.PlacedFootprint=footprint;
++      s.list->CopyTextureRegion(&to,0,0,0,&from,nullptr);
++      change.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;
++      change.Transition.StateAfter=D3D12_RESOURCE_STATE_PRESENT;
++      s.list->ResourceBarrier(1,&change);
++      if (FAILED(s.list->Close())) return false;
++      auto screen=fb->screen;
++      ID3D12CommandList *work[]={s.list.Get()};
++      mtx_lock(&screen->submit_mutex);
++      screen->cmdqueue->ExecuteCommandLists(1,work);
++      HRESULT hr=screen->cmdqueue->Signal(done.Get(),issued+1);
++      mtx_unlock(&screen->submit_mutex);
++      if (FAILED(hr)) return false;
++      s.seq=++issued;
++      return !signal || SUCCEEDED(done->SetEventOnCompletion(issued,signal));
++   }
++   int64_t fetch(void *result, UINT size, bool top = false, uint64_t *snapshot = nullptr) {
++      // Serialize only readers. Snapshot issued and pin the completed slot
++      // before releasing state; never reacquire state while holding a pin.
++      std::lock_guard<std::mutex> one_reader(consumer);
++      std::unique_lock<std::mutex> state(access);
++      if (snapshot) *snapshot = issued;
++      if(failed || !result || size!=8294400) return -1;
++      if(!issued) return 0;
++      const auto value=done->GetCompletedValue();
++      if(value==UINT64_MAX) return -2;
++      if(value<=copied) return 0;
++      auto &s=slot[(value-1)%2];
++      if(s.seq!=value) return -3;
++      std::lock_guard<std::mutex> reading(s.pin);
++      state.unlock();
++      void *src=nullptr;
++      D3D12_RANGE range={0,size};
++      if(FAILED(s.bytes->Map(0,&range,&src))) return -4;
++      if (top) memcpy(result,src,size);
++      else for (unsigned y=0;y<1080;++y)
++         memcpy(static_cast<unsigned char *>(result)+(1079-y)*pitch,
++                static_cast<const unsigned char *>(src)+y*pitch,pitch);
++      D3D12_RANGE writes={0,0};
++      s.bytes->Unmap(0,&writes);
++      copied=value;
++      return copied;
++   }
++};
++static thread_local std::unique_ptr<PortalLab> owned;
++static thread_local HWND lab_hwnd;
++extern "C" __declspec(dllexport) int portal_lab_begin(HWND hwnd) {
++   DWORD pid=0;
++   if(owned || !hwnd || GetWindowThreadProcessId(hwnd,&pid)!=GetCurrentThreadId() ||
++      pid!=GetCurrentProcessId()) return 0;
++   owned.reset(new(std::nothrow) PortalLab());
++   lab_hwnd=hwnd;
++   return owned?1:0;
++}
++extern "C" __declspec(dllexport) int64_t portal_lab_get(HWND hwnd,void *result,UINT size) {
++   return (owned && hwnd==lab_hwnd)?owned->fetch(result,size):-10;
++}
++// The disposable app owns the handle; its reader must exit before lab_end.
++static SRWLOCK registration = SRWLOCK_INIT;
++static PortalLab *reader = nullptr;
++static HWND source_window = nullptr;
++extern "C" __declspec(dllexport) int portal_lab_watch(HWND hwnd,HANDLE event) {
++   if (!owned || hwnd!=lab_hwnd || !event || owned->issued) return 0;
++   AcquireSRWLockExclusive(&registration);
++   int result=0;
++   if (!reader) {
++      reader=owned.get();
++      reader->signal=event;
++      source_window=hwnd;
++      result=1;
++   }
++   ReleaseSRWLockExclusive(&registration);
++   return result;
++}
++static int64_t take_layout(HWND hwnd,void *result,UINT size,uint64_t *issued,bool top) {
++   AcquireSRWLockShared(&registration);
++   int64_t n=-9;
++   if(reader && hwnd==source_window && issued) {
++      n=reader->fetch(result,size,top,issued);
++   }
++   ReleaseSRWLockShared(&registration);
++   return n;
++}
++extern "C" __declspec(dllexport) int64_t portal_lab_take(HWND hwnd,void *result,UINT size,uint64_t *issued) {
++   return take_layout(hwnd,result,size,issued,false);
++}
++extern "C" __declspec(dllexport) int64_t portal_lab_take_top(HWND hwnd,void *result,UINT size,uint64_t *issued) {
++   return take_layout(hwnd,result,size,issued,true);
++}
++extern "C" __declspec(dllexport) int portal_lab_end(HWND hwnd) {
++   if (!owned || hwnd!=lab_hwnd) return 0;
++   if (owned->issued && FAILED(owned->done->SetEventOnCompletion(owned->issued,nullptr))) return -1;
++   AcquireSRWLockExclusive(&registration);
++   if (reader==owned.get()) {
++      reader=nullptr;
++      source_window=nullptr;
++   }
++   ReleaseSRWLockExclusive(&registration);
++   owned.reset();
++   lab_hwnd=nullptr;
++   return 1;
++}
++
+ static bool
+ d3d12_wgl_framebuffer_present(stw_winsys_framebuffer *fb, int interval)
+@@ -329,4 +510,12 @@
+    }
+
++   if (owned && framebuffer->window == lab_hwnd && !owned->failed) {
++      int64_t t = os_time_get_nano();
++      owned->submit(framebuffer);
++      portal_trace_hit(lab_hwnd,9,os_time_get_nano()-t);
++      portal_trace_hit(lab_hwnd,10,owned->failed?1:0);
++      portal_trace_hit(lab_hwnd,11,owned->format);
++   }
++   const int64_t start_ns = os_time_get_nano();
+    HRESULT hr;
+    if (interval < 1)
+@@ -344,6 +533,12 @@
+ #endif
+
+-   if (SUCCEEDED(hr))
+-      (void)WaitForSingleObject(framebuffer->waitable_object, 2000);
++   int64_t after_ns = os_time_get_nano();
++   if (SUCCEEDED(hr)) {
++      DWORD wait = WaitForSingleObject(framebuffer->waitable_object, 2000);
++      if (wait != WAIT_OBJECT_0) portal_trace_hit(framebuffer->window, 6, 1);
++   }
++   portal_trace_hit(framebuffer->window, 3, SUCCEEDED(hr) ? 1 : 0);
++   portal_trace_hit(framebuffer->window, 4, after_ns - start_ns);
++   portal_trace_hit(framebuffer->window, 5, os_time_get_nano() - after_ns);
+    return SUCCEEDED(hr);
+ }

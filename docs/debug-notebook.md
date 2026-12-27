@@ -1732,6 +1732,20 @@ code.exe --user-data-dir C:\PortalProfiles\3     ← 独立数据目录 + 独立
 
 ---
 
+### BUG-021 FreeCAD WebRTC 整桌面及 RDP OpenGL 1.1 报错
+
+2026-12-12 从门户 App 6 启动 WebRTC 后点击“切换 RDP”，复现 FreeCAD 要求 OpenGL 2.0 以上的错误。
+
+发布别名 `||portal-freecad` 的启动器运行原版 `C:\Program Files\FreeCAD 1.1\bin\freecad.exe`，此前 Mesa 软件渲染测试运行另一份 FreeCAD 副本。原版 bin 缺少应用级 Mesa 运行库。
+
+确认目标文件不存在后，新增 `opengl32.dll` 与 `libgallium_wgl.dll`，清单保存在 VM 的 `C:\PortalCpuValidation\rdp-mesa-installed.json`。重新连接可打开并加载测试模型，Session 4 的实际 renderer 为 llvmpipe，OpenGL 4.6。30 秒旋转宏更新循环约 13.90 FPS，浏览器呈现帧率待测。
+
+WebRTC 仍调用整桌面采集且未按 `app_launch` 拉起应用，实测 Session 1 与 RDP Session 4 对应不同实例。应用会话绑定、未保存文档连续性、20～30 FPS 及高清恢复仍待实施与验收。
+
+正式部署需检测实际启动路径、加载模块与 renderer，并固化哈希清单及恢复流程。完整证据、限制与实施顺序见 [FreeCAD CPU 修复与验收计划](2026-12-12-freecad-cpu-remoteapp-validation-plan.md)。
+
+---
+
 ## 三、参考资料汇总
 
 ### 官方文档
@@ -1807,3 +1821,11 @@ code.exe --user-data-dir C:\PortalProfiles\3     ← 独立数据目录 + 独立
 > | 2026-03-08 | 追加 BUG-017：Admin 修改应用后缓存未失效，Session 缓存失效策略修复 |
 > | 2026-03-08 | 追加 BUG-018：同一浏览器多账号 localStorage 互踢（设计限制）；BUG-019：BAN Extension 锁定容器 IP 致全员瘫痪（已修复） |
 > | 2026-03-10 | 追加 BUG-020：多用户打开同一 Electron RemoteApp（VSCode）黑屏/画面合并 — Electron 单实例 IPC 管道跨 session 可见 |
+
+## 2026-12-12 FreeCAD RemoteApp：整桌面、OpenGL 1.1 与关闭后误回退
+
+- 状态：单用户测试机已修复上述入口和 WebRTC 正常退出问题；60 FPS 与多用户隔离仍待处理。
+- 原因：旧 Agent 取现有桌面；RDP 启动的原版 FreeCAD 缺少测试副本的 Mesa；启动器回收 Worker 时播放器只看见媒体中断。
+- 处理：由 RemoteApp 启动器拉起同会话的应用和按 PID 采集的 Worker；使用应用级 Mesa；仅在应用正常退出时通过管道发送 application_exited，普通断线仍按原策略回退。播放器脚本使用版本参数避免旧缓存。
+- 验证：从门户进入，刷新播放器、切换 RDP 比对 PID/文档/相机；另测直接点击 FreeCAD 关闭按钮，核对窗口、承载 iframe 及活跃会话均释放。不可把 RDP 回退接口成功等同于原应用仍在运行。
+- 性能：重开工程后常规旋转平均 24.95 FPS，高频输入出现一次长停顿。方法、范围、回退和证据见 docs/2026-12-12-freecad-cpu-remoteapp-validation-plan.md 顶部。

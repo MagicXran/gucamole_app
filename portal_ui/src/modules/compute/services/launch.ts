@@ -5,6 +5,7 @@ import http from '@/services/http'
 
 type LaunchResponse = {
   status: string
+  active_engine?: string
   redirect_url: string
   connection_name: string
   session_id: string
@@ -251,7 +252,23 @@ async function launchIntoPopup({
     if (payload.queue_id) {
       stopQueuePolling(payload.queue_id)
     }
-    renderGuacamoleWindow(popup, appName, payload.redirect_url, payload.session_id)
+    const sessionId = payload.session_id
+    if (payload.active_engine === 'webrtc' && sessionId &&
+        payload.redirect_url === '/stream.html?session_id=' + encodeURIComponent(sessionId)) {
+      // The player owns heartbeat and activity. Reloading it must not release the session.
+      popup.location.replace(payload.redirect_url)
+      const closeWatcher = window.setInterval(() => {
+        if (!popup.closed) return
+        window.clearInterval(closeWatcher)
+        document.getElementById('remoteapp-' + sessionId)?.remove()
+        navigator.sendBeacon('/api/monitor/session-end', new Blob(
+          [JSON.stringify({ session_id: sessionId })], { type: 'application/json' },
+        ))
+        emitLaunchRefresh()
+      }, 1000)
+    } else {
+      renderGuacamoleWindow(popup, appName, payload.redirect_url, sessionId)
+    }
     emitLaunchRefresh()
     return
   }

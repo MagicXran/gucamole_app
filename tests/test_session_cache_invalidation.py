@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import types
 from contextlib import nullcontext
@@ -255,10 +256,133 @@ def test_cleanup_stale_sessions_skips_cache_invalidation_when_user_has_other_act
         FakeSessionDB({2: {"reclaimed-session", "still-active"}}),
     )
 
-    reclaimed_count = monitor.cleanup_stale_sessions()
+    reclaimed_count = asyncio.run(monitor.cleanup_stale_sessions())
 
     assert reclaimed_count == 1
     assert guac.invalidated == []
+
+
+class MediaSocket:
+    def __init__(self):
+        self.sent = []
+        self.closed = []
+
+    async def send_text(self, message):
+        self.sent.append(json.loads(message))
+
+    async def close(self, code, reason):
+        self.closed.append((code, reason))
+
+
+@pytest.fixture
+def media_pool(monkeypatch):
+    wr = pytest.importorskip("backend.webrtc_router")
+    hub = wr.WebRTCSignalingHub()
+    monkeypatch.setattr(wr, "signaling_hub", hub)
+    guac = FakeGuacService()
+    _install_router_stub(monkeypatch, guac)
+    pool = FakeMonitorPoolService([])
+    monkeypatch.setattr(monitor, "pool_service", pool)
+    monkeypatch.setattr(monitor, "db", FakeSessionDB({2: {"other"}}))
+
+    def bind(sid, agent_id):
+        binding = wr.StreamSessionBinding(
+            session_id=sid, user_id=2, app_id=7, tier="CPU_WARP_SOFT", agent_id=agent_id,
+            app_launch={"remoteapp_sidecar": agent_id.startswith("session_")},
+            start_message={"type": "start_session"}, client_ws=MediaSocket(),
+        )
+        hub.bind_session(binding)
+        if not hub.resolve_agent(stream_agent_id=agent_id):
+            hub.register_agent(agent_id, "", MediaSocket())
+        return binding
+
+    return hub, pool, guac, bind
+
+
+@pytest.mark.parametrize("agent_id", ["session_stale", "shared"])
+def test_stale_release_stops_only_its_media_and_keeps_other_tabs(media_pool, agent_id):
+    hub, pool, guac, bind = media_pool
+    stale = bind("stale", agent_id)
+    other = bind("other", "shared")
+    agent = hub.resolve_agent(stream_agent_id=agent_id).websocket
+    client = stale.client_ws
+    pool.reclaimed_items = [{"session_id": "stale", "user_id": 2}]
+
+    assert asyncio.run(monitor.cleanup_stale_sessions()) == 1
+    assert hub.get_session("stale") is None
+    assert stale.client_ws is None and not stale.start_message
+    assert agent.sent == [{"type": "stop_session", "session_id": "stale"}]
+    assert client.closed == [(4409, "session_closed")]
+    assert agent.closed == ([(4409, "session_closed")] if agent_id == "session_stale" else [])
+    if agent_id == "session_stale":
+        assert hub.resolve_agent(stream_agent_id=agent_id) is None
+    assert hub.get_session("other") is other and not other.client_ws.closed
+    assert hub.resolve_agent(stream_agent_id="shared") and not guac.invalidated
+
+
+def test_terminal_release_serializes_with_start_and_duplicate_beacon(media_pool, monkeypatch):
+    hub, pool, _, bind = media_pool
+    binding = bind("stale", "shared")
+    agent = hub.resolve_agent(stream_agent_id="shared").websocket
+    pool.reclaimed_items = [{"session_id": "stale", "user_id": 2}]
+    monkeypatch.setattr(monitor.db, "execute_update", lambda *args: 0, raising=False)
+
+    async def run():
+        async with binding.media_lock:
+            cleanup = asyncio.create_task(monitor.cleanup_stale_sessions())
+            for _ in range(10):
+                await asyncio.sleep(0)
+                if hub.get_session("stale") is None:
+                    break
+            assert hub.get_session("stale") is None
+            await monitor.session_end(monitor.SessionEndRequest(session_id="stale"))
+            assert not agent.sent
+            await hub.send_to_agent("shared", {"type": "start_session", "session_id": "stale"})
+        await asyncio.wait_for(cleanup, 2)
+        assert [m["type"] for m in agent.sent] == ["start_session", "stop_session"]
+    asyncio.run(run())
+
+
+def test_stuck_agent_does_not_hold_browser_or_another_session(media_pool, monkeypatch, caplog):
+    hub, pool, _, bind = media_pool
+    slow = bind("slow", "session_slow")
+    client = slow.client_ws
+    bind("fast", "shared")
+    agent = hub.resolve_agent(stream_agent_id="session_slow").websocket
+    pool.reclaimed_items = [{"session_id": sid, "user_id": 2} for sid in ("slow", "fast")]
+    monkeypatch.setattr(monitor, "MEDIA_CLEANUP_TIMEOUT", 0.1)
+    observed = []
+
+    async def stall(message):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            observed.append((bool(client.closed), hub.get_session("fast") is None))
+
+    agent.send_text = stall
+    assert asyncio.run(monitor.cleanup_stale_sessions()) == 2
+    assert observed == [(True, True)]
+    assert "停流超时" in caplog.text
+    assert agent.closed == [(4409, "session_closed")]
+    assert hub.resolve_agent(stream_agent_id="shared").websocket.sent == [
+        {"type": "stop_session", "session_id": "fast"}
+    ]
+
+
+def test_explicit_exit_closes_media_once_but_pending_idle_is_not_terminal(media_pool, monkeypatch):
+    hub, pool, _, bind = media_pool
+    binding = bind("idle", "session_idle")
+    pool.reclaimed_items = [{"session_id": "idle", "user_id": 2}]
+    agent = hub.resolve_agent(stream_agent_id="session_idle").websocket
+    results = iter([1, 0])
+    monkeypatch.setattr(monitor.db, "execute_update", lambda *args: next(results), raising=False)
+    assert monitor.cleanup_idle_sessions() == 1
+    assert hub.get_session("idle") is binding and not agent.sent
+    for _ in range(2):
+        assert asyncio.run(monitor.session_end(monitor.SessionEndRequest(session_id="idle"))) == {"ok": True}
+    assert agent.sent == [{"type": "stop_session", "session_id": "idle"}]
+    assert agent.closed == [(4409, "session_closed")]
+    assert hub.get_session("idle") is None
 
 
 def test_admin_reclaim_skips_cache_invalidation_when_user_has_other_active_session(monkeypatch):

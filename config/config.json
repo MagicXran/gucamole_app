@@ -54,6 +54,19 @@
     "usage_cache_seconds": 60,
     "cleanup_stale_uploads_hours": 24
   },
+  "webrtc": {
+    "remoteapp_sidecar_enabled": true,
+    "enabled": true,
+    "stun_urls": [
+      "stun:127.0.0.1:3478"
+    ],
+    "turn_urls": [],
+    "turn_secret": "nercar-webrtc-turn-dev-secret",
+    "turn_ttl_seconds": 3600,
+    "agent_ws_token": "nercar-stream-agent-dev-token",
+    "ice_timeout_seconds": 5,
+    "smb_share_root": ""
+  },
   "script_profiles": {
     "ansys_mapdl": {
       "adapter_key": "ansys_mapdl",

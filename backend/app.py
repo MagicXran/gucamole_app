@@ -64,8 +64,12 @@ async def _cleanup_loop(cleanup_interval_seconds: int):
     while True:
         await asyncio.sleep(cleanup_interval_seconds)
         try:
-            cleanup_stale_sessions()
-            cleanup_idle_sessions()
+            await cleanup_stale_sessions()
+            from backend.remoteapp_reclaim import request_termination, reconcile_departures
+            idle = []
+            cleanup_idle_sessions(notify=idle.append)
+            await asyncio.gather(*(request_termination(sid) for sid in idle))
+            await reconcile_departures()
             reconcile_offline_workers()
             reconcile_stalled_assigned_tasks()
             probe_runtime_health()
@@ -217,6 +221,7 @@ def create_app() -> FastAPI:
     from backend.file_router import router as file_router
     from backend.task_router import router as task_router
     from backend.worker_router import router as worker_router
+    from backend.webrtc_router import router as webrtc_router, fallback_router as webrtc_fallback_router
 
     app = FastAPI(
         title="Guacamole RemoteApp 门户",
@@ -256,6 +261,8 @@ def create_app() -> FastAPI:
     app.include_router(file_router)
     app.include_router(task_router)
     app.include_router(worker_router)
+    app.include_router(webrtc_router)
+    app.include_router(webrtc_fallback_router)
 
     _mount_portal_frontend(app)
     return app

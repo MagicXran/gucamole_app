@@ -606,7 +606,8 @@ def create_app(
         db.execute_update(
             """
             INSERT INTO remote_app
-                (name, icon, protocol, app_kind, hostname, port,
+                (name, icon, protocol, stream_engine, gpu_policy, allow_guac_fallback,
+                 stream_agent_id, max_fps, color_sampling, app_kind, hostname, port,
                  rdp_username, rdp_password, domain, security, ignore_cert,
                  remote_app, remote_app_dir, remote_app_args,
                  security_mode, vscode_control_profile_id,
@@ -618,7 +619,8 @@ def create_app(
                  timezone, keyboard_layout,
                  pool_id, member_max_concurrent)
             VALUES
-                (%(name)s, %(icon)s, %(protocol)s, %(app_kind)s, %(hostname)s, %(port)s,
+                (%(name)s, %(icon)s, %(protocol)s, %(stream_engine)s, %(gpu_policy)s, %(allow_guac_fallback)s,
+                 %(stream_agent_id)s, %(max_fps)s, %(color_sampling)s, %(app_kind)s, %(hostname)s, %(port)s,
                  %(rdp_username)s, %(rdp_password)s, %(domain)s, %(security)s, %(ignore_cert)s,
                  %(remote_app)s, %(remote_app_dir)s, %(remote_app_args)s,
                  %(security_mode)s, %(vscode_control_profile_id)s,
@@ -632,6 +634,12 @@ def create_app(
             """,
             {
                 "name": req.name, "icon": req.icon, "protocol": req.protocol,
+                "stream_engine": req.stream_engine,
+                "gpu_policy": req.gpu_policy,
+                "allow_guac_fallback": 1 if req.allow_guac_fallback else 0,
+                "stream_agent_id": req.stream_agent_id or None,
+                "max_fps": req.max_fps,
+                "color_sampling": req.color_sampling,
                 "app_kind": req.app_kind,
                 "hostname": req.hostname, "port": req.port,
                 "rdp_username": req.rdp_username or None,
@@ -753,7 +761,7 @@ def update_app(
     _BOOL_COLUMNS = {
         "ignore_cert", "disable_gfx", "enable_wallpaper", "enable_font_smoothing",
         "disable_copy", "disable_paste", "enable_audio", "enable_audio_input",
-        "enable_printing", "is_active",
+        "enable_printing", "is_active", "allow_guac_fallback",
     }
     set_parts = []
     params = {"id": app_id}

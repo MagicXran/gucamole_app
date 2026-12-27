@@ -42,6 +42,7 @@ REQUIRED_COLUMNS = {
     "remote_app": {
         "app_kind", "pool_id", "member_max_concurrent", "disable_download", "disable_upload",
         "security_mode", "vscode_control_profile_id",
+        "stream_engine", "gpu_policy", "allow_guac_fallback", "stream_agent_id", "max_fps", "color_sampling",
     },
     "remote_app_health": {"health_status", "consecutive_failures", "cooldown_until", "last_failure_reason"},
     "vscode_control_profile": {
@@ -51,7 +52,7 @@ REQUIRED_COLUMNS = {
         "default_workspace_template", "revision",
     },
     "launch_queue": {"request_mode", "platform_task_id"},
-    "active_session": {"pool_id", "queue_id", "last_activity_at", "reclaim_reason"},
+    "active_session": {"pool_id", "queue_id", "last_activity_at", "reclaim_reason", "active_engine", "active_tier"},
     "portal_user": {"quota_bytes", "department"},
     "app_binding": {"binding_kind", "worker_group_id", "runtime_config_json"},
     "remote_app_script_profile": {"executor_key", "scratch_root"},

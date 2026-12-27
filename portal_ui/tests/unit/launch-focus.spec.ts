@@ -54,6 +54,35 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('document.addEventListener("click",focusGuacamoleFrame,true)')
   })
 
+  it('opens the player directly and releases its slot only after the popup closes', async () => {
+    vi.useFakeTimers()
+    const beacon = vi.fn()
+    vi.stubGlobal('navigator', { sendBeacon: beacon })
+    try {
+      const redirect = '/stream.html?session_id=session-6'
+      vi.mocked(http.post).mockResolvedValue({ data: {
+        status: 'started', active_engine: 'webrtc', redirect_url: redirect, session_id: 'session-6',
+      } } as never)
+      const popup = {
+        closed: false, location: { replace: vi.fn() },
+        document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
+      }
+      vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+      const { launchRemoteApp } = await import('@/modules/compute/services/launch')
+      await launchRemoteApp(6, 'FreeCAD', 1)
+      expect(popup.location.replace).toHaveBeenCalledWith(redirect)
+      vi.advanceTimersByTime(30000)
+      expect(beacon).not.toHaveBeenCalled()
+      popup.closed = true
+      vi.advanceTimersByTime(3000)
+      expect(beacon).toHaveBeenCalledTimes(1)
+      expect(beacon).toHaveBeenCalledWith('/api/monitor/session-end', expect.any(Blob))
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('surfaces server detail instead of generic 409 text', async () => {
     vi.mocked(http.post).mockRejectedValue(
       Object.assign(new Error('Request failed with status code 409'), {

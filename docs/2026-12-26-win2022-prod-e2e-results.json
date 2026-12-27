@@ -1,0 +1,213 @@
+{
+  "date": "2026-12-26",
+  "agent_sha256": "D87B1575B7F86EABDC6E3C3B1EF09893ECC8CFE61BF1D60A1B573555D2088FD6",
+  "portal_url": "http://10.0.9.93:8880",
+  "db_apps": [
+    {
+      "id": 4,
+      "name": "lsrun",
+      "hostname": "10.0.9.108",
+      "port": 3389,
+      "stream_engine": "auto",
+      "max_fps": 60,
+      "remote_app": "||lsrun"
+    },
+    {
+      "id": 5,
+      "name": "ElmerGUI",
+      "hostname": "10.0.9.108",
+      "port": 3389,
+      "stream_engine": "auto",
+      "max_fps": 60,
+      "remote_app": "||ElmerGUI"
+    },
+    {
+      "id": 6,
+      "name": "Fluent 2022 R2",
+      "hostname": "10.0.9.108",
+      "port": 3389,
+      "stream_engine": "auto",
+      "max_fps": 60,
+      "remote_app": "||Fluent 2022 R2"
+    },
+    {
+      "id": 7,
+      "name": "freecad",
+      "hostname": "10.0.9.108",
+      "port": 3389,
+      "stream_engine": "auto",
+      "max_fps": 60,
+      "remote_app": "||freecad"
+    },
+    {
+      "id": 10,
+      "name": "COMSOL 6.0 (2022)",
+      "hostname": "10.0.3.31",
+      "port": 7301,
+      "stream_engine": "auto",
+      "max_fps": 120,
+      "remote_app": "||COMSOL Multiphysics"
+    },
+    {
+      "id": 11,
+      "name": "Workbench 2021 R1 (2022)",
+      "hostname": "10.0.3.31",
+      "port": 7301,
+      "stream_engine": "auto",
+      "max_fps": 120,
+      "remote_app": "||Workbench 2021 R1"
+    },
+    {
+      "id": 12,
+      "name": "Fluent 2021 R1 (2022)",
+      "hostname": "10.0.3.31",
+      "port": 7301,
+      "stream_engine": "auto",
+      "max_fps": 120,
+      "remote_app": "||Fluent 2021 R1"
+    },
+    {
+      "id": 13,
+      "name": "AutoCAD 2025 (2022)",
+      "hostname": "10.0.3.31",
+      "port": 7301,
+      "stream_engine": "auto",
+      "max_fps": 120,
+      "remote_app": "||AutoCAD 2025"
+    }
+  ],
+  "results": [
+    {
+      "id": 10,
+      "name": "COMSOL 6.0 (2022)",
+      "session_id": "e5eb19a6-69d7-435e-bdac-311b12e23bc7",
+      "active_engine": "webrtc",
+      "active_tier": "CPU_WARP_SOFT",
+      "first_visual_s": 41.69,
+      "tile_seen": true,
+      "final": {
+        "tier": "高清交互引擎",
+        "metrics": "1616×874 · RTT 27 ms",
+        "vw": 1616,
+        "vh": 874,
+        "canvasVisible": true,
+        "cw": 1616,
+        "ch": 874,
+        "iframeVisible": false
+      },
+      "page_errors": [],
+      "http_errors": [
+        "404 http://10.0.9.93:8880/guacamole/api/session/tunnels/d26dfeb3-87c2-4c3d-82fe-9488d7a1c79f/activeConnection/connection/sharingProfiles"
+      ],
+      "key_logs": [
+        "2026-12-26T06:25:02.357259Z  INFO portal_stream_agent::webrtc_session: H.264 ???????????? os_build=20348 profile_level_id=\"4d002a\" cabac=true active_agents=1 fixed_slices=4 motion_qp=28 queue_depth=1 screen_content=false deblocking_idc=1 target_fps=120 tuned_threads=Some(4) use_tuned=true max_bitrate_bps=None skip_frames=false",
+        "2026-12-26T06:25:02.489707Z  INFO portal_stream_agent::webrtc_session: portal-tile-v1 ?????????????????session_id=e5eb19a6-69d7-435e-bdac-311b12e23bc7",
+        "2026-12-26T06:25:26.290562Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=1 dirty_frames=1 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=0 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=0 tile_bytes=0 tile_mode_active=false idr_count=1 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=0 handled_refresh=0 capture_total_ms=23919.8375 conversion_total_ms=0.9894000000000001 parallel=true encode_total_ms=14.0323 elapsed_s=23.9330766",
+        "2026-12-26T06:25:33.713134Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=6 dirty_frames=4 openh264_skips=0 source_updates=0 unchanged_video_frames=2 still_queued=0 skipped_count=3 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=0 tile_bytes=0 tile_mode_active=false idr_count=3 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=2 handled_refresh=2 capture_total_ms=25264.238700000005 conversion_total_ms=3.2794 parallel=true encode_total_ms=23.4207 elapsed_s=31.3556707",
+        "2026-12-26T06:25:39.805260Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=8 dirty_frames=4 openh264_skips=0 source_updates=0 unchanged_video_frames=4 still_queued=0 skipped_count=3 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=0 tile_bytes=0 tile_mode_active=false idr_count=5 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=4 handled_refresh=4 capture_total_ms=25264.238700000005 conversion_total_ms=4.1395 parallel=true encode_total_ms=26.9623 elapsed_s=37.4477884",
+        "2026-12-26T06:25:45.883317Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=10 dirty_frames=4 openh264_skips=0 source_updates=0 unchanged_video_frames=6 still_queued=0 skipped_count=3 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=0 tile_bytes=0 tile_mode_active=false idr_count=7 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=6 handled_refresh=6 capture_total_ms=25264.238700000005 conversion_total_ms=4.9808 parallel=true encode_total_ms=30.5355 elapsed_s=43.5258463",
+        "2026-12-26T06:25:50.912382Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=15 dirty_frames=5 openh264_skips=0 source_updates=0 unchanged_video_frames=11 still_queued=0 skipped_count=7 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=1 tile_bytes=476 tile_mode_active=true idr_count=8 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=7 handled_refresh=7 capture_total_ms=48334.162400000016 conversion_total_ms=6.6484 parallel=true encode_total_ms=36.5239 elapsed_s=48.55491",
+        "2026-12-26T06:25:56.414057Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=15 dirty_frames=5 openh264_skips=0 source_updates=0 unchanged_video_frames=11 still_queued=0 skipped_count=24 overwritten=0 backpressure_skips=0 pkt_admission_skips=0 tile_frames=1 tile_bytes=476 tile_mode_active=true idr_count=8 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=8 handled_refresh=7 capture_total_ms=52080.19600000002 conversion_total_ms=6.6484 parallel=true encode_total_ms=36.5239 elapsed_s=54.0565797",
+        "2026-12-26T06:25:57.020180Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=786494 rw=1616 rh=875 chosen=WindowDc fallback_print=PrintClient c_ms=9.2017 f_ms=55.808499999999995 dc_ms=4.0743 diff_cf=4.0414042472839355 diff_dc=0.0 scene_animating=true occluded=false raw_occluded=false occ_total=0",
+        "2026-12-26T06:26:01.907729Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=20 dirty_frames=11 openh264_skips=0 source_updates=0 unchanged_video_frames=11 still_queued=0 skipped_count=58 overwritten=4 backpressure_skips=2 pkt_admission_skips=0 tile_frames=2 tile_bytes=171894 tile_mode_active=true idr_count=10 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=9 handled_refresh=8 capture_total_ms=52365.28410000002 conversion_total_ms=20.517799999999998 parallel=true encode_total_ms=229.0727 elapsed_s=59.5502502",
+        "2026-12-26T06:26:06.919883Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=20 dirty_frames=11 openh264_skips=0 source_updates=0 unchanged_video_frames=11 still_queued=0 skipped_count=68 overwritten=4 backpressure_skips=2 pkt_admission_skips=0 tile_frames=2 tile_bytes=171894 tile_mode_active=true idr_count=10 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=9 handled_refresh=8 capture_total_ms=52422.41180000003 conversion_total_ms=20.517799999999998 parallel=true encode_total_ms=229.0727 elapsed_s=64.5623998",
+        "2026-12-26T06:26:11.920339Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=20 dirty_frames=11 openh264_skips=0 source_updates=0 unchanged_video_frames=11 still_queued=0 skipped_count=80 overwritten=4 backpressure_skips=2 pkt_admission_skips=0 tile_frames=2 tile_bytes=171894 tile_mode_active=true idr_count=10 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=9 handled_refresh=8 capture_total_ms=52485.00480000003 conversion_total_ms=20.517799999999998 parallel=true encode_total_ms=229.0727 elapsed_s=69.5628483"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Workbench 2021 R1 (2022)",
+      "session_id": "ea11f34e-468b-44c0-862c-78494b50d457",
+      "active_engine": "webrtc",
+      "active_tier": "CPU_WARP_SOFT",
+      "first_visual_s": 41.79,
+      "tile_seen": true,
+      "final": {
+        "tier": "高清交互引擎",
+        "metrics": "1600×840 · RTT 28 ms",
+        "vw": 1600,
+        "vh": 840,
+        "canvasVisible": true,
+        "cw": 1600,
+        "ch": 840,
+        "iframeVisible": false
+      },
+      "page_errors": [],
+      "http_errors": [
+        "404 http://10.0.9.93:8880/guacamole/api/session/tunnels/df399e44-eb97-4185-b02d-e024cbbfb1bb/activeConnection/connection/sharingProfiles"
+      ],
+      "key_logs": [
+        "2026-12-26T06:27:03.525879Z  INFO portal_stream_agent::webrtc_session: H.264 ???????????? os_build=20348 profile_level_id=\"4d002a\" cabac=true active_agents=1 fixed_slices=4 motion_qp=28 queue_depth=1 screen_content=false deblocking_idc=1 target_fps=120 tuned_threads=Some(4) use_tuned=true max_bitrate_bps=None skip_frames=false",
+        "2026-12-26T06:27:03.667119Z  INFO portal_stream_agent::webrtc_session: portal-tile-v1 ?????????????????session_id=ea11f34e-468b-44c0-862c-78494b50d457",
+        "2026-12-26T06:27:04.104128Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=393442 rw=1600 rh=840 chosen=WindowDc fallback_print=PrintClient c_ms=49.973299999999995 f_ms=87.8698 dc_ms=3.4379 diff_cf=0.0 diff_dc=0.0 scene_animating=false occluded=false raw_occluded=false occ_total=0",
+        "2026-12-26T06:27:08.630857Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=13 dirty_frames=18 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=37 overwritten=1 backpressure_skips=5 pkt_admission_skips=0 tile_frames=5 tile_bytes=662135 tile_mode_active=true idr_count=2 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=1 handled_refresh=1 capture_total_ms=459.29329999999993 conversion_total_ms=24.9628 parallel=true encode_total_ms=130.8297 elapsed_s=5.1049023",
+        "2026-12-26T06:27:13.699731Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=13 dirty_frames=18 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=57 overwritten=1 backpressure_skips=5 pkt_admission_skips=0 tile_frames=5 tile_bytes=662135 tile_mode_active=true idr_count=2 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=2 handled_refresh=1 capture_total_ms=574.5755999999998 conversion_total_ms=24.9628 parallel=true encode_total_ms=130.8297 elapsed_s=10.1737421",
+        "2026-12-26T06:27:18.730421Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=13 dirty_frames=18 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=67 overwritten=1 backpressure_skips=5 pkt_admission_skips=0 tile_frames=5 tile_bytes=662135 tile_mode_active=true idr_count=2 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=2 handled_refresh=1 capture_total_ms=631.3472999999998 conversion_total_ms=24.9628 parallel=true encode_total_ms=130.8297 elapsed_s=15.2044022"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "Fluent 2021 R1 (2022)",
+      "session_id": "4a517035-6b44-4a3c-abb5-526538e0478a",
+      "active_engine": "webrtc",
+      "active_tier": "CPU_WARP_SOFT",
+      "first_visual_s": 9.35,
+      "tile_seen": true,
+      "final": {
+        "tier": "高清交互引擎",
+        "metrics": "1600×840 · RTT 29 ms",
+        "vw": 1600,
+        "vh": 840,
+        "canvasVisible": true,
+        "cw": 1600,
+        "ch": 840,
+        "iframeVisible": false
+      },
+      "page_errors": [],
+      "http_errors": [
+        "404 http://10.0.9.93:8880/guacamole/api/session/tunnels/9f88a852-7596-4d26-98e0-50e90c3dbfac/activeConnection/connection/sharingProfiles"
+      ],
+      "key_logs": [
+        "2026-12-26T06:27:38.753261Z  INFO portal_stream_agent::webrtc_session: H.264 ???????????? os_build=20348 profile_level_id=\"4d002a\" cabac=true active_agents=1 fixed_slices=4 motion_qp=28 queue_depth=1 screen_content=false deblocking_idc=1 target_fps=120 tuned_threads=Some(4) use_tuned=true max_bitrate_bps=None skip_frames=false",
+        "2026-12-26T06:27:38.889428Z  INFO portal_stream_agent::webrtc_session: portal-tile-v1 ?????????????????session_id=4a517035-6b44-4a3c-abb5-526538e0478a",
+        "2026-12-26T06:27:39.478840Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=590056 rw=1600 rh=840 chosen=WindowDc fallback_print=PrintClient c_ms=7.8338 f_ms=34.3284 dc_ms=3.4522 diff_cf=0.0 diff_dc=0.0 scene_animating=false occluded=false raw_occluded=false occ_total=0",
+        "2026-12-26T06:27:43.835438Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=4 dirty_frames=5 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=32 overwritten=2 backpressure_skips=2 pkt_admission_skips=0 tile_frames=1 tile_bytes=400261 tile_mode_active=true idr_count=1 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=1 handled_refresh=0 capture_total_ms=124.2048 conversion_total_ms=6.7115 parallel=true encode_total_ms=68.95540000000001 elapsed_s=5.0820793",
+        "2026-12-26T06:27:48.854105Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=4 dirty_frames=5 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=42 overwritten=2 backpressure_skips=2 pkt_admission_skips=0 tile_frames=1 tile_bytes=400261 tile_mode_active=true idr_count=1 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=1 handled_refresh=0 capture_total_ms=158.74630000000002 conversion_total_ms=6.7115 parallel=true encode_total_ms=68.95540000000001 elapsed_s=10.1007401",
+        "2026-12-26T06:27:53.861765Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=4 dirty_frames=5 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=52 overwritten=2 backpressure_skips=2 pkt_admission_skips=0 tile_frames=1 tile_bytes=400261 tile_mode_active=true idr_count=1 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=1 handled_refresh=0 capture_total_ms=195.20710000000003 conversion_total_ms=6.7115 parallel=true encode_total_ms=68.95540000000001 elapsed_s=15.1084004"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "AutoCAD 2025 (2022)",
+      "session_id": "8a660d74-aae9-429c-9b35-7ce4bedb6afe",
+      "active_engine": "webrtc",
+      "active_tier": "CPU_WARP_SOFT",
+      "first_visual_s": 10.41,
+      "tile_seen": false,
+      "final": {
+        "tier": "高清交互引擎",
+        "metrics": "1600×862 · RTT 28 ms",
+        "vw": 1600,
+        "vh": 862,
+        "canvasVisible": false,
+        "cw": 860,
+        "ch": 540,
+        "iframeVisible": false
+      },
+      "page_errors": [],
+      "http_errors": [
+        "404 http://10.0.9.93:8880/guacamole/api/session/tunnels/d9a72b23-a0c4-495f-bead-bef94efcc810/activeConnection/connection/sharingProfiles"
+      ],
+      "key_logs": [
+        "2026-12-26T06:28:14.577285Z  INFO portal_stream_agent::webrtc_session: H.264 ???????????? os_build=20348 profile_level_id=\"4d002a\" cabac=true active_agents=1 fixed_slices=4 motion_qp=28 queue_depth=1 screen_content=false deblocking_idc=1 target_fps=120 tuned_threads=Some(4) use_tuned=true max_bitrate_bps=None skip_frames=false",
+        "2026-12-26T06:28:14.654527Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=459080 rw=860 rh=540 chosen=WindowDc fallback_print=PrintClient c_ms=13.918099999999999 f_ms=36.7798 dc_ms=1.3484 diff_cf=0.1361655741930008 diff_dc=0.1361655741930008 scene_animating=false occluded=false raw_occluded=true occ_total=1",
+        "2026-12-26T06:28:14.672304Z  INFO portal_stream_agent::webrtc_session: portal-tile-v1 ?????????????????session_id=8a660d74-aae9-429c-9b35-7ce4bedb6afe",
+        "2026-12-26T06:28:22.509551Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=5 dirty_frames=22 openh264_skips=0 source_updates=0 unchanged_video_frames=0 still_queued=0 skipped_count=10 overwritten=3 backpressure_skips=1 pkt_admission_skips=0 tile_frames=17 tile_bytes=670379 tile_mode_active=false idr_count=2 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=1 handled_refresh=1 capture_total_ms=1765.0022000000001 conversion_total_ms=8.0253 parallel=true encode_total_ms=69.7233 elapsed_s=6.4593001",
+        "2026-12-26T06:28:30.456217Z  INFO portal_stream_agent::webrtc_session: stream_metrics adaptive=true lock_resolution=true encoded_count=16 dirty_frames=29 openh264_skips=0 source_updates=0 unchanged_video_frames=4 still_queued=0 skipped_count=10 overwritten=3 backpressure_skips=1 pkt_admission_skips=0 tile_frames=17 tile_bytes=670379 tile_mode_active=false idr_count=4 motion_idr_seconds=6 rtcp_nack=0 rtcp_refresh=2 handled_refresh=2 capture_total_ms=6438.270200000001 conversion_total_ms=29.8028 parallel=true encode_total_ms=152.1764 elapsed_s=14.405965",
+        "2026-12-26T06:28:31.446362Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=328074 rw=1600 rh=863 chosen=WindowDc fallback_print=PrintClient c_ms=259.5488 f_ms=443.9732 dc_ms=3.9283 diff_cf=0.032407406717538834 diff_dc=0.032407406717538834 scene_animating=false occluded=false raw_occluded=true occ_total=3",
+        "2026-12-26T06:28:31.899491Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=394016 rw=223 rh=533 chosen=WindowDc fallback_print=PrintFull c_ms=150.3095 f_ms=116.84899999999999 dc_ms=0.5439 diff_cf=0.0 diff_dc=0.0 scene_animating=false occluded=false raw_occluded=true occ_total=3",
+        "2026-12-26T06:28:32.899230Z  INFO portal_stream_agent::capture: auto_capture_selected hwnd=262494 rw=432 rh=150 chosen=WindowDc fallback_print=PrintClient c_ms=10.6609 f_ms=28.137700000000002 dc_ms=0.2499 diff_cf=0.0 diff_dc=0.0 scene_animating=false occluded=false raw_occluded=false occ_total=3"
+      ]
+    }
+  ]
+}

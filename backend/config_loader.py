@@ -86,6 +86,37 @@ def load_config() -> dict:
         launch_policy["same_user_same_app_limit"] = max(0, int(raw_same_user_same_app_limit or 0))
     except (TypeError, ValueError):
         launch_policy["same_user_same_app_limit"] = 0
+
+    webrtc_cfg = config.setdefault("webrtc", {})
+    webrtc_cfg["enabled"] = os.environ.get(
+        "WEBRTC_ENABLED",
+        str(webrtc_cfg.get("enabled", True)),
+    ).lower() in {"1", "true", "yes", "on"}
+    raw_stun = os.environ.get("WEBRTC_STUN_URLS")
+    if raw_stun is not None:
+        webrtc_cfg["stun_urls"] = [u.strip() for u in raw_stun.split(",") if u.strip()]
+    else:
+        webrtc_cfg.setdefault("stun_urls", ["stun:127.0.0.1:3478"])
+    raw_turn = os.environ.get("WEBRTC_TURN_URLS")
+    if raw_turn is not None:
+        webrtc_cfg["turn_urls"] = [u.strip() for u in raw_turn.split(",") if u.strip()]
+    else:
+        webrtc_cfg.setdefault("turn_urls", [])
+    webrtc_cfg["turn_secret"] = os.environ.get(
+        "WEBRTC_TURN_SECRET", webrtc_cfg.get("turn_secret", "nercar-webrtc-turn-dev-secret")
+    )
+    webrtc_cfg["turn_ttl_seconds"] = int(os.environ.get(
+        "WEBRTC_TURN_TTL_SECONDS", webrtc_cfg.get("turn_ttl_seconds", 3600)
+    ))
+    webrtc_cfg["agent_ws_token"] = os.environ.get(
+        "WEBRTC_AGENT_WS_TOKEN", webrtc_cfg.get("agent_ws_token", "nercar-stream-agent-dev-token")
+    )
+    webrtc_cfg["ice_timeout_seconds"] = int(os.environ.get(
+        "WEBRTC_ICE_TIMEOUT_SECONDS", webrtc_cfg.get("ice_timeout_seconds", 5)
+    ))
+    webrtc_cfg["smb_share_root"] = os.environ.get(
+        "WEBRTC_SMB_SHARE_ROOT", webrtc_cfg.get("smb_share_root", "")
+    )
     return config
 
 

@@ -1,0 +1,43 @@
+--- a/src/shapenodes/SoIndexedFaceSet.cpp
++++ b/src/shapenodes/SoIndexedFaceSet.cpp
+@@ -818,3 +818,12 @@
++  // A miss cannot reach addIntersection. Test with the same object-space
++  // predicate before constructing three vertices and their pick details.
++  // Do not skip texture functions (they may have side effects).
++  const SoRayPickAction * ray =
++    coords->is3D() && !doTextures && !tb.isFunction() &&
++    action->getTypeId() == SoRayPickAction::getClassTypeId()
++    ? static_cast<const SoRayPickAction *>(action) : NULL;
++  const SbVec3f * positions = ray ? coords->getArrayPtr3() : NULL;
++
+   while (viptr + 2 < viendptr) {
+     v1 = *viptr++;
+     v2 = *viptr++;
+@@ -835,6 +844,27 @@
+       if (v5 < 0) newmode = QUADS;
+       else newmode = POLYGON;
+     }
++    if (positions && newmode == TRIANGLES &&
++        v1 < coords->getNum() && v2 < coords->getNum() && v3 < coords->getNum()) {
++      SbVec3f hit, bary;
++      SbBool front;
++      if (!ray->intersect(positions[v1], positions[v2], positions[v3],
++                          hit, bary, front)) {
++        // Preserve the original stream of indices, including separators.
++        if (mbind == PER_VERTEX) matnr += 3;
++        else if (mbind == PER_FACE) ++matnr;
++        else if (mbind == PER_FACE_INDEXED) ++mindices;
++        else if (mbind == PER_VERTEX_INDEXED) mindices += 4;
++        if (nbind == PER_VERTEX) normnr += 3;
++        else if (nbind == PER_FACE) ++normnr;
++        else if (nbind == PER_FACE_INDEXED) ++nindices;
++        else if (nbind == PER_VERTEX_INDEXED) nindices += 4;
++        if (tindices) ++tindices;
++        faceDetail.incFaceIndex();
++        faceDetail.incPartIndex();
++        continue;
++      }
++    }
+     if (newmode != mode) {
+       if (mode != POLYGON) this->endShape();
+       mode = newmode;

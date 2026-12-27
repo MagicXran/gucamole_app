@@ -123,7 +123,7 @@ def cancel_queue(
 
 
 @router.post("/sessions/{session_id}/reclaim")
-def reclaim_session(
+async def reclaim_session(
     session_id: str,
     request: Request,
     admin: UserInfo = Depends(require_admin),
@@ -137,6 +137,8 @@ def reclaim_session(
         admin.user_id, admin.username, "admin_reclaim_session",
         "session", None, session_id, ip_address=client_ip,
     )
+    from backend.remoteapp_reclaim import request_termination
+    await request_termination(session_id)
     from backend.router import guac_service
     invalidate_user_session_if_safe(
         guac_service,

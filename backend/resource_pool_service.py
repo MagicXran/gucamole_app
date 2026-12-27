@@ -426,6 +426,10 @@ class ResourcePoolService:
             SELECT
                 a.id,
                 a.pool_id,
+                a.hostname,
+                a.stream_engine,
+                a.gpu_policy,
+                a.stream_agent_id,
                 a.member_max_concurrent,
                 COALESCE(h.health_status, 'unknown') AS health_status,
                 COALESCE(h.consecutive_failures, 0) AS consecutive_failures,
@@ -471,7 +475,11 @@ class ResourcePoolService:
         )
         if not rows:
             return None
-        row = rows[0]
+
+        selected = self._rank_heterogeneous_members(rows)
+        if not selected:
+            return None
+        row = selected
         return {
             "id": int(row["id"]),
             "pool_id": int(row["pool_id"]),
@@ -481,6 +489,44 @@ class ResourcePoolService:
             "consecutive_failures": int(row.get("consecutive_failures") or 0),
             "cooldown_until": row.get("cooldown_until"),
         }
+
+    def _rank_heterogeneous_members(self, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """结合在线 WebRTC 节点 GPU/CPU 档位与 gpu_policy 对候选池成员二次打分排序。"""
+        try:
+            from backend.webrtc_router import (
+                TIER_CPU_WARP_SOFT,
+                score_member_for_gpu_policy,
+                signaling_hub,
+            )
+        except Exception:
+            return rows[0] if rows else None
+
+        scored: list[tuple[int, int, int, int, int, dict[str, Any]]] = []
+        for idx, row in enumerate(rows):
+            engine = str(row.get("stream_engine") or "guacamole").strip().lower()
+            policy = str(row.get("gpu_policy") or "preferred").strip().lower()
+            if engine not in ("webrtc", "auto"):
+                scored.append((1, 0, int(row.get("active_count") or 0), idx, int(row["id"]), row))
+                continue
+            agent = signaling_hub.resolve_agent(
+                stream_agent_id=row.get("stream_agent_id"),
+                hostname=row.get("hostname"),
+            )
+            if agent is None:
+                if policy == "required" and engine == "webrtc":
+                    continue
+                scored.append((2, 5, int(row.get("active_count") or 0), idx, int(row["id"]), row))
+                continue
+            cpu_usage = float((agent.capabilities.get("cpu_fallback_ready") or {}).get("cpu_usage_percent") or 0.0)
+            eligible, tier_prio, load_bucket = score_member_for_gpu_policy(policy, agent.effective_tier, cpu_usage)
+            if not eligible:
+                continue
+            scored.append((0, tier_prio * 10 + load_bucket, int(row.get("active_count") or 0), idx, int(row["id"]), row))
+
+        if not scored:
+            return None
+        scored.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
+        return scored[0][5]
 
     def _build_resource_status_payload(
         self,
@@ -526,6 +572,10 @@ class ResourcePoolService:
                 a.icon,
                 a.app_kind,
                 a.protocol,
+                a.hostname,
+                a.remote_app,
+                a.stream_engine,
+                a.stream_agent_id,
                 a.member_max_concurrent AS max_concurrent,
                 COALESCE(sp.is_enabled, 0) AS supports_script,
                 CASE WHEN COALESCE(sp.is_enabled, 0) = 1 THEN a.id ELSE NULL END AS script_runtime_id,
@@ -554,7 +604,8 @@ class ResourcePoolService:
                       WHERE pu.id = %(user_id)s AND pu.is_admin = 1
                   )
               )
-            GROUP BY a.id, a.name, a.icon, a.app_kind, a.protocol, a.member_max_concurrent,
+            GROUP BY a.id, a.name, a.icon, a.app_kind, a.protocol, a.hostname, a.remote_app,
+                     a.stream_engine, a.stream_agent_id, a.member_max_concurrent,
                      sp.is_enabled, h.health_status, h.consecutive_failures, h.cooldown_until, h.last_failure_reason
             ORDER BY a.name ASC, a.id ASC
             """,
@@ -574,6 +625,7 @@ class ResourcePoolService:
             max_concurrent = int(row.get("max_concurrent") or 1)
             runtime_launchable, _ = self.runtime_is_launchable(int(row["runtime_id"]))
             has_capacity = runtime_launchable and active_count < max_concurrent
+            enhanced_meta = self._build_enhanced_mode_meta(row)
             cards.append(
                 {
                     "id": int(row["id"]),
@@ -587,6 +639,7 @@ class ResourcePoolService:
                     "app_kind": str(row.get("app_kind") or "commercial_software"),
                     "protocol": str(row.get("protocol") or "rdp"),
                     "supports_gui": True,
+                    **enhanced_meta,
                     "supports_script": bool(row.get("supports_script")),
                     "script_runtime_id": int(row["script_runtime_id"]) if row.get("script_runtime_id") else None,
                     "runtime_health_status": health["status"],
@@ -667,6 +720,34 @@ class ResourcePoolService:
         self._cancel_queue_as_invalid(queue_id, reason)
         return self.get_queue_status(queue_id=queue_id, user_id=user_id)
 
+    def _build_enhanced_mode_meta(self, row: dict[str, Any] | None) -> dict[str, Any]:
+        """计算卡片的高清交互（试用）能力标记，不暴露底层协议细节。"""
+        row = row or {}
+        webrtc_cfg = CONFIG.get("webrtc") or {}
+        enabled = webrtc_cfg.get("enabled", True) is not False
+        allow_all_trial = webrtc_cfg.get("allow_all_apps_trial") is True
+        engine = str(row.get("stream_engine") or "guacamole").strip().lower()
+        supports_enhanced = enabled and (allow_all_trial or engine in ("webrtc", "auto"))
+        enhanced_ready = False
+        if supports_enhanced:
+            try:
+                from backend.webrtc_router import managed_remoteapp_alias, signaling_hub
+                raw_remote_app = str(row.get("remote_app") or "").strip()
+                sidecar_ok = managed_remoteapp_alias(raw_remote_app, webrtc_cfg) is not None
+                agent_ok = signaling_hub.resolve_agent(
+                    stream_agent_id=row.get("stream_agent_id"),
+                    hostname=row.get("hostname"),
+                ) is not None
+                enhanced_ready = sidecar_ok or agent_ok
+            except Exception:
+                enhanced_ready = False
+        return {
+            "supports_enhanced": supports_enhanced,
+            "enhanced_trial": supports_enhanced,
+            "enhanced_ready": enhanced_ready,
+            "enhanced_label": "高清交互",
+        }
+
     def list_user_pools(self, user_id: int) -> list[dict[str, Any]]:
         rows = self._db.execute_query(
             """
@@ -678,6 +759,10 @@ class ResourcePoolService:
                 p.icon,
                 MAX(a.app_kind) AS app_kind,
                 MAX(a.protocol) AS protocol,
+                MAX(a.stream_engine) AS stream_engine,
+                MIN(a.hostname) AS hostname,
+                MIN(a.remote_app) AS remote_app,
+                MIN(a.stream_agent_id) AS stream_agent_id,
                 MAX(COALESCE(sp.is_enabled, 0)) AS supports_script,
                 MIN(CASE WHEN COALESCE(sp.is_enabled, 0) = 1 THEN a.id ELSE NULL END) AS script_runtime_id,
                 p.max_concurrent,
@@ -732,6 +817,7 @@ class ResourcePoolService:
                 "app_kind": str(row.get("app_kind") or "commercial_software"),
                 "protocol": str(row.get("protocol") or "rdp"),
                 "supports_gui": True,
+                **self._build_enhanced_mode_meta(row),
                 "supports_script": bool(row.get("supports_script")),
                 "script_runtime_id": int(row["script_runtime_id"]) if row.get("script_runtime_id") else None,
                 "runtime_health_status": runtime_health["status"],
@@ -1334,10 +1420,14 @@ class ResourcePoolService:
             /* rps:session_mark_reclaimed */
             UPDATE active_session
             SET status = %(target_status)s,
-                reclaim_reason = %(reason)s,
-                ended_at = %(ended_at)s
+                ended_at = CASE WHEN reclaim_reason = 'rds_owned' THEN NULL ELSE %(ended_at)s END,
+                reclaim_reason = CASE WHEN reclaim_reason = 'rds_owned'
+                                      THEN CONCAT('rds_', %(reason)s) ELSE %(reason)s END
             WHERE session_id = %(session_id)s
               AND status IN ('active', 'reclaim_pending')
+              AND (reclaim_reason IS NULL OR reclaim_reason NOT IN ('rds_admin','rds_idle','rds_exit'))
+              AND (NOT (reclaim_reason <=> 'rds_owned')
+                   OR (%(reason)s IN ('admin','idle') AND %(target_status)s = 'reclaim_pending'))
             """,
             {"session_id": session_id, "reason": reason, "ended_at": ended_at, "target_status": target_status},
         )
@@ -1350,6 +1440,7 @@ class ResourcePoolService:
             FROM active_session s
             LEFT JOIN resource_pool p ON p.id = s.pool_id
             WHERE s.status IN ('active', 'reclaim_pending')
+              AND (s.reclaim_reason IS NULL OR s.reclaim_reason NOT IN ('rds_owned','rds_admin','rds_idle','rds_exit'))
               AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, %(now_ts)s) > COALESCE(p.stale_timeout_seconds, %(fallback_stale_timeout_seconds)s)
             ORDER BY s.session_id ASC
             """,

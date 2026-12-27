@@ -35,6 +35,13 @@
             <div class="apps-toolbar" id="apps-toolbar">
                 <div class="apps-toolbar__summary" id="apps-toolbar-summary"></div>
                 <div class="apps-toolbar__controls">
+                    <div class="launch-mode-switch" role="group" aria-label="访问模式">
+                        <span class="launch-mode-switch__label">访问模式</span>
+                        <div class="launch-mode-switch__track">
+                            <button type="button" class="launch-mode-switch__btn" data-launch-mode="fast" title="低带宽快速接入，适合日常办公与常规操作">极速直连</button>
+                            <button type="button" class="launch-mode-switch__btn" data-launch-mode="enhanced" title="高帧率实时交互，静止自动无损精修，适合三维建模与仿真">高清交互 <em class="launch-mode-switch__trial">试用</em></button>
+                        </div>
+                    </div>
                     <label class="apps-toolbar__control">
                         <input type="checkbox" id="apps-filter-schedulable">
                         只看脚本可调度
@@ -128,7 +135,7 @@
     <script src="js/app.js"></script>
     <script type="module" src="js/portal-queue-ui.js"></script>
     <script type="module" src="js/portal-file-browser.js"></script>
-    <script src="js/portal-launch.js"></script>
+    <script src="js/portal-launch.js?v=mode1"></script>
     <script src="js/portal-tasks.js"></script>
     <script src="js/portal-files.js"></script>
     <script src="js/portal-uploads.js"></script>

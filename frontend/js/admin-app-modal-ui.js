@@ -248,6 +248,36 @@
             '<div class="preview-box" id="app-script-summary"></div>' +
             '</div></details>';
 
+        var streamHtml =
+            '<details class="advanced-params">' +
+            '<summary>3D WebRTC 流化与异构 GPU/CPU 策略</summary>' +
+            '<div class="advanced-params__body">' +
+            '<div class="form-row">' +
+            '<div class="form-group"><label for="app-stream-engine">流化引擎</label><select id="app-stream-engine">' +
+            '<option value="guacamole"' + ((!app || (app.stream_engine || 'guacamole') === 'guacamole') ? ' selected' : '') + '>Guacamole RDP (默认)</option>' +
+            '<option value="auto"' + (app && app.stream_engine === 'auto' ? ' selected' : '') + '>自动优先 WebRTC (失败回退 RDP)</option>' +
+            '<option value="webrtc"' + (app && app.stream_engine === 'webrtc' ? ' selected' : '') + '>强制 WebRTC 3D 流化</option>' +
+            '</select></div>' +
+            '<div class="form-group"><label for="app-gpu-policy">GPU 调度策略</label><select id="app-gpu-policy">' +
+            '<option value="preferred"' + ((!app || (app.gpu_policy || 'preferred') === 'preferred') ? ' selected' : '') + '>优先 GPU (满载/无卡自动降级 CPU)</option>' +
+            '<option value="required"' + (app && app.gpu_policy === 'required' ? ' selected' : '') + '>强制需要物理 GPU</option>' +
+            '<option value="none"' + (app && app.gpu_policy === 'none' ? ' selected' : '') + '>纯 CPU 节点优先</option>' +
+            '</select></div>' +
+            '</div>' +
+            '<div class="form-row">' +
+            formGroup('关联流化 Agent ID (留空按主机名匹配)', 'app-stream-agent-id', app ? (app.stream_agent_id || '') : '', 'text', false, '如 win-gpu-01') +
+            formGroup('最大帧率 (FPS)', 'app-max-fps', app ? (app.max_fps || 60) : 60, 'number') +
+            '</div>' +
+            '<div class="form-row">' +
+            '<div class="form-group"><label for="app-color-sampling">色度采样</label><select id="app-color-sampling">' +
+            '<option value="auto"' + ((!app || (app.color_sampling || 'auto') === 'auto') ? ' selected' : '') + '>自动 (GPU 4:4:4 / CPU 4:2:0)</option>' +
+            '<option value="yuv444"' + (app && app.color_sampling === 'yuv444' ? ' selected' : '') + '>YUV 4:4:4 (文字/网格锐利)</option>' +
+            '<option value="yuv420"' + (app && app.color_sampling === 'yuv420' ? ' selected' : '') + '>YUV 4:2:0 (低带宽兼容)</option>' +
+            '</select></div>' +
+            _chk('WebRTC 异常时自动回退 Guacamole', 'app-allow-guac-fallback', !app || app.allow_guac_fallback !== false) +
+            '</div>' +
+            '</div></details>';
+
         var advancedHtml =
             '<details class="advanced-params">' +
             '<summary>高级 RDP 参数</summary>' +
@@ -326,6 +356,7 @@
             '<label for="app-ignore-cert">忽略证书错误</label>' +
             '</div>' +
             scriptHtml +
+            streamHtml +
             advancedHtml +
             (isEdit ? '<div class="form-group form-group--checkbox">' +
                 '<input type="checkbox" id="app-is-active"' + (app.is_active ? ' checked' : '') + '>' +
@@ -399,6 +430,12 @@
             disable_upload: parseTriStatePolicy(document.getElementById('app-disable-upload').value),
             timezone: document.getElementById('app-timezone').value || null,
             keyboard_layout: document.getElementById('app-keyboard-layout').value || null,
+            stream_engine: document.getElementById('app-stream-engine').value || 'guacamole',
+            gpu_policy: document.getElementById('app-gpu-policy').value || 'preferred',
+            allow_guac_fallback: document.getElementById('app-allow-guac-fallback').checked,
+            stream_agent_id: document.getElementById('app-stream-agent-id').value.trim() || null,
+            max_fps: parseInt(document.getElementById('app-max-fps').value, 10) || 60,
+            color_sampling: document.getElementById('app-color-sampling').value || 'auto',
             pool_id: document.getElementById('app-pool-id').value ? parseInt(document.getElementById('app-pool-id').value, 10) : null,
             member_max_concurrent: parseInt(document.getElementById('app-member-max').value, 10) || 1,
             script_enabled: document.getElementById('app-script-enabled').checked,

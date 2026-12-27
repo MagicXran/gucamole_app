@@ -1,0 +1,704 @@
+# FreeCAD GUI macro. Run inside the logged-in Windows desktop session.
+import ctypes
+import json
+import math
+import os
+import time
+import traceback
+from pathlib import Path
+import FreeCAD as App
+import FreeCADGui as Gui
+import Mesh
+import Part
+from pivy import coin
+from PySide import QtCore, QtGui
+
+ROOT = Path(os.environ.get('PORTAL_CPU_TEST_DIR', r'C:\PortalCpuValidation'))
+ROOT.mkdir(parents=True, exist_ok=True)
+PEER_TEST = os.environ.get("PDE_FREECAD_TEST") == "1"
+
+PRESENT_TEST = PEER_TEST and os.environ.get('PDE_CAD_PRESENT') == '1'
+
+def save_json(name, data):
+    tmp = ROOT / (name + '.tmp')
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(ROOT / name)
+
+class TabMarker(QtGui.QWidget):
+    """A child of the disposable test window, outside the 3D motion sample."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.received = 0
+        self.tabs_us = []
+        self.next_swap_us = []
+        self.setGeometry(16, 8, 96, 12)
+        self.shortcut = QtGui.QShortcut(QtGui.QKeySequence("Tab"), parent)
+        self.shortcut.activated.connect(self.advance)
+        self.show()
+        self.raise_()
+
+    def advance(self):
+        self.tabs_us.append([time.time_ns() // 1000])
+        self.next_swap_us.append(None)
+        self.received += 1
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        try:
+            code = 1 | (self.received << 1)
+            for bit in range(8):
+                color = QtCore.Qt.white if code & (1 << bit) else QtCore.Qt.black
+                painter.fillRect(bit * 12, 0, 12, 12, color)
+        finally:
+            painter.end()
+        if self.tabs_us and len(self.tabs_us[-1]) == 1:
+            self.tabs_us[-1].append(time.time_ns() // 1000)
+
+class SceneStatistics:
+    """Synchronous diagnostic in the disposable application's own GL context."""
+    targets = {'vertices': 0x82EE, 'primitives': 0x82EF, 'vs': 0x82F0,
+               'fs': 0x82F4, 'clip_in': 0x82F6, 'clip_out': 0x82F7}
+    count = 8
+    angle_step = 11
+
+    def __init__(self, gl, timed=False):
+        self.gl = gl
+        self.timed = timed
+        if timed:
+            self.targets = dict(self.targets, samples=0x8914, elapsed_ns=0x88BF)
+            self.count = 32
+        self.context = None
+        self.pending = None
+        self.rows = []
+
+    def check(self):
+        error = self.gl.glGetError()
+        if error:
+            raise RuntimeError('Scene statistics GL error 0x%x' % error)
+
+    def load(self):
+        gl = self.gl
+        gl.glGetString.restype = ctypes.c_char_p
+        extensions = (gl.glGetString(0x1F03) or b'').split()
+        self.check()
+        if b'GL_ARB_pipeline_statistics_query' not in extensions:
+            raise RuntimeError('No GL_ARB_pipeline_statistics_query')
+        if self.timed and b'GL_ARB_timer_query' not in extensions:
+            raise RuntimeError('No GL_ARB_timer_query')
+        gl.wglGetProcAddress.argtypes = [ctypes.c_char_p]
+        gl.wglGetProcAddress.restype = ctypes.c_void_p
+        i, u = ctypes.c_int, ctypes.c_uint
+        signatures = {
+            'GenQueries': (i, ctypes.POINTER(u)), 'DeleteQueries': (i, ctypes.POINTER(u)),
+            'GetQueryiv': (u, u, ctypes.POINTER(i)), 'BeginQuery': (u, u),
+            'EndQuery': (u,), 'GetQueryObjectui64v': (u, u, ctypes.POINTER(ctypes.c_uint64)),
+        }
+        for name, args in signatures.items():
+            ptr = gl.wglGetProcAddress(('gl' + name).encode())
+            if not ptr or ptr in (1, 2, 3, ctypes.c_void_p(-1).value):
+                raise RuntimeError('Missing GL entry point: ' + name)
+            setattr(self, name, ctypes.WINFUNCTYPE(None, *args)(ptr))
+        for target in self.targets.values():
+            if self.query(target, 0x8864) < 32:  # GL_QUERY_COUNTER_BITS
+                raise RuntimeError('Insufficient GL counter width')
+
+    def query(self, target, key):
+        value = ctypes.c_int()
+        self.GetQueryiv(target, key, ctypes.byref(value))
+        self.check()
+        return value.value
+
+    def verify_context(self):
+        current = self.gl.wglGetCurrentContext()
+        if not current or (self.context is not None and current != self.context):
+            raise RuntimeError('Missing or changed GL context')
+        self.check()
+        if self.context is None:
+            self.load()
+            self.context = current
+
+    def begin(self, frame):
+        if self.pending is not None:
+            raise RuntimeError('Missing scene tail')
+        if frame < 5 or len(self.rows) == self.count or (self.rows and frame == self.rows[-1]['id']):
+            return
+        self.verify_context()
+        if any(self.query(t, 0x8865) for t in self.targets.values()):  # GL_CURRENT_QUERY
+            raise RuntimeError('Scene counter already in use')
+        viewport = (ctypes.c_int * 4)()
+        self.gl.glGetIntegerv(0x0BA2, viewport)
+        self.check()
+        ids = (ctypes.c_uint * len(self.targets))()
+        self.GenQueries(len(ids), ids)
+        self.check()
+        begun = []
+        try:
+            for target, handle in zip(self.targets.values(), ids):
+                self.BeginQuery(target, handle)
+                self.check()
+                begun.append(target)
+            self.pending = (frame, ids, list(viewport))
+        except Exception:
+            for target in begun:
+                self.EndQuery(target)
+            self.DeleteQueries(len(ids), ids)
+            raise
+
+    def end(self, frame):
+        if self.pending is None:
+            return
+        # Never close a query in a foreign context. A failed probe terminates
+        # this diagnostic; the disposable context owns remaining resources.
+        start, ids, viewport = self.pending
+        if self.gl.wglGetCurrentContext() != self.context:
+            raise RuntimeError('Scene tail changed GL context')
+        self.pending = None
+        row = dict(id=frame, angle_deg=(frame - 1) * self.angle_step, viewport=viewport)
+        try:
+            # End all our queries even if the application replaced one of them.
+            lost = False
+            for target, handle in reversed(list(zip(self.targets.values(), ids))):
+                if ctypes.c_uint(self.query(target, 0x8865)).value != handle:
+                    lost = True
+                    continue
+                self.EndQuery(target)
+                self.check()
+            if lost:
+                raise RuntimeError('Scene query ownership changed')
+            if frame != start:
+                raise RuntimeError('Scene frame changed')
+            # A bound query buffer would reinterpret the output pointer as an offset.
+            buffer = ctypes.c_int()
+            self.gl.glGetIntegerv(0x9193, ctypes.byref(buffer))
+            self.check()
+            if buffer.value:
+                raise RuntimeError('GL query buffer bound')
+            for name, handle in zip(self.targets, ids):
+                value = ctypes.c_uint64()
+                self.GetQueryObjectui64v(handle, 0x8866, ctypes.byref(value))
+                self.check()
+                row[name] = value.value
+        finally:
+            self.DeleteQueries(len(ids), ids)
+        self.check()
+        self.rows.append(row)
+
+    def report(self, frame_ids):
+        if self.pending is not None or [r['id'] for r in self.rows] != list(range(5, 5 + self.count)):
+            raise RuntimeError('Incomplete scene statistics')
+        if any(frame_ids.count(r['id']) != 1 or r['viewport'] != self.rows[0]['viewport']
+               for r in self.rows):
+            raise RuntimeError('Unpaired swap or resized viewport')
+        return self.rows
+
+
+class CpuBenchmark:
+    def __init__(self):
+        self.doc = App.newDocument('PortalCpuBenchmark')
+        self.mesh_facets = 0
+        self.model_name = 'mesh-bearing-153600'
+        self.renderer = {}
+        self.draws = 0
+        self.swaps = []
+        self.swap_widget = None
+        self.trace_compose = PEER_TEST and os.environ.get("PDE_CAD_COMPOSE") == "1"
+        self.marker = None
+        self.swap_paced = PEER_TEST and os.environ.get("PDE_CAD_SWAP_PACED") == "1"
+        self.running = False
+        self.last_command = ''
+        self.times = []
+        self.frame = 0
+        self.timer = QtCore.QTimer()
+        self.timer.setSingleShot(True)
+        self.timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self.timer.timeout.connect(self.tick)
+        self.control = QtCore.QTimer()
+        self.control.timeout.connect(self.poll)
+        for index, (major, minor, z, nu, nv) in enumerate([(35, 8, 0, 320, 160), (35, 2, 9, 160, 80), (35, 2, -9, 160, 80)]):
+            vertices = []
+            for u in range(nu):
+                a = u * 2 * math.pi / nu
+                for v in range(nv):
+                    b = v * 2 * math.pi / nv
+                    radius = major + minor * math.cos(b)
+                    vertices.append((radius * math.cos(a), radius * math.sin(a), z + minor * math.sin(b)))
+            facets = []
+            for u in range(nu):
+                for v in range(nv):
+                    a, b = u * nv + v, ((u + 1) % nu) * nv + v
+                    c, d = ((u + 1) % nu) * nv + (v + 1) % nv, u * nv + (v + 1) % nv
+                    facets.extend([(vertices[a], vertices[b], vertices[c]), (vertices[a], vertices[c], vertices[d])])
+            obj = self.doc.addObject('Mesh::Feature', 'BearingRing' + str(index))
+            obj.Mesh = Mesh.Mesh(facets)
+            obj.ViewObject.ShapeColor = [(0.68, 0.72, 0.79), (0.9, 0.65, 0.25), (0.9, 0.65, 0.25)][index]
+            obj.ViewObject.DisplayMode = 'Shaded'
+            self.mesh_facets += obj.Mesh.CountFacets
+        for i in range(12):
+            a = i * 2 * math.pi / 12
+            obj = self.doc.addObject('Part::Cylinder', 'Bolt' + str(i))
+            obj.Radius = 2.5
+            obj.Height = 24
+            obj.Placement.Base = App.Vector(35 * math.cos(a), 35 * math.sin(a), -12)
+            obj.ViewObject.ShapeColor = (0.35, 0.39, 0.46)
+        self.doc.recompute()
+        self.view = Gui.activeDocument().activeView()
+        self.view.viewAxonometric()
+        self.view.fitAll()
+        self.spin = coin.SoRotation()
+        self.install_spin()
+        self.tail_probe = os.environ.get('PDE_CAD_TAIL', '') if PEER_TEST else ''
+        self.statistics = None
+        self.statistics_failed = False
+        if self.tail_probe:
+            if (self.tail_probe not in ('observe', 'flush', 'finish', 'statistics')
+                    or os.environ.get('PDE_CAD_TRACE') != '1'
+                    or os.environ.get('PDE_CAD_SCENE_TRACE', '1') != '1'):
+                raise ValueError('Tail probe requires traced scene and observe, flush, finish or statistics')
+            if self.tail_probe == 'statistics' and (not self.swap_paced or os.environ.get('PDE_CAD_REDRAW') == '1'):
+                raise ValueError('Scene counters require swap pacing without forced redraw')
+            self.tail_gl = ctypes.WinDLL('opengl32.dll')
+            self.tail_gl.wglGetCurrentContext.restype = ctypes.c_void_p
+            self.tail_gl.glFinish.restype = self.tail_gl.glFlush.restype = None
+            self.tail = coin.SoCallback()
+            self.tail.setCallback(self.after_scene)
+            self.view.getSceneGraph().addChild(self.tail)
+        self.callback = coin.SoCallback()
+        self.callback.setCallback(self.gl_callback)
+        self.view.getSceneGraph().insertChild(self.callback, 0)
+        window = Gui.getMainWindow()
+        window.showNormal()
+        if PEER_TEST:
+            # Start within the final client area, including transient notifications.
+            window.resize(960, 520)
+        else:
+            window.setFixedSize(1280, 800)
+        window.move(40, 50)
+        window.raise_()
+        window.activateWindow()
+        self.view.redraw()
+        self.doc.saveAs(str(ROOT / 'cpu-bearing-153600-facets.FCStd'))
+        self.control.start(250)
+        QtCore.QTimer.singleShot(3000, self.ready)
+
+    def install_spin(self):
+        if not PRESENT_TEST:
+            self.view.getSceneGraph().insertChild(self.spin, 0)
+            return
+        # Keep the one known SWIG binding warning in the lab log. Other
+        # warnings and actual application notifications must remain visible.
+        import warnings
+        with warnings.catch_warnings():
+            show = warnings.showwarning
+            def save_binding_warning(message, category, filename, lineno, file=None, line=None):
+                if category is DeprecationWarning and str(message) == 'builtin type SwigPyObject has no __module__ attribute':
+                    save_json('binding-warning.json', {'category': category.__name__, 'message': str(message), 'line': lineno})
+                else:
+                    show(message, category, filename, lineno, file, line)
+            warnings.showwarning = save_binding_warning
+            self.view.getSceneGraph().insertChild(self.spin, 0)
+
+    def load_brep(self):
+        import Part
+        for obj in list(self.doc.Objects):
+            self.doc.removeObject(obj.Name)
+        plate = Part.makeBox(160, 120, 12, App.Vector(-80, -60, -6))
+        shapes = []
+        for row in range(5):
+            for column in range(6):
+                x, y = -62.5 + column * 25, -44 + row * 22
+                plate = plate.cut(Part.makeCylinder(4, 12, App.Vector(x, y, -6)))
+                bolt = self.doc.addObject('Part::Cylinder', 'Fastener')
+                bolt.Radius, bolt.Height = 3, 24
+                bolt.Placement.Base = App.Vector(x, y, -9)
+                bolt.ViewObject.ShapeColor = (0.4, 0.45, 0.55)
+        base = self.doc.addObject('Part::Feature', 'PerforatedPlate')
+        base.Shape = plate
+        base.ViewObject.ShapeColor = (0.75, 0.78, 0.82)
+        for index in range(6):
+            boss = self.doc.addObject('Part::Feature', 'BearingBoss')
+            origin = App.Vector(-50 + (index % 3) * 50, -25 + (index // 3) * 50, 6)
+            boss.Shape = Part.makeCylinder(14, 20, origin).cut(Part.makeCylinder(7, 20, origin))
+            boss.ViewObject.ShapeColor = (0.7, 0.55, 0.25)
+        self.doc.recompute()
+        for obj in self.doc.Objects:
+            obj.ViewObject.DisplayMode = 'Flat Lines'
+            shapes.append(obj.Shape)
+        assembly = Part.makeCompound(shapes)
+        step = ROOT / 'engineering-fixture.step'
+        assembly.exportStep(str(step))
+        reopened = Part.read(str(step))
+        self.model_name = 'brep-fixture-37-solids'
+        self.mesh_facets = sum(len(shape.tessellate(0.1)[1]) for shape in shapes)
+        self.view.viewAxonometric()
+        self.view.fitAll()
+        self.doc.saveAs(str(ROOT / 'engineering-fixture.FCStd'))
+        save_json('brep-ready.json', {'pid': os.getpid(), 'model': self.model_name,
+            'objects': len(self.doc.Objects), 'solids': len(assembly.Solids),
+            'faces': len(assembly.Faces), 'tessellated_facets_at_0_1': self.mesh_facets,
+            'valid': assembly.isValid(), 'volume': assembly.Volume,
+            'step_valid': reopened.isValid(), 'step_solids': len(reopened.Solids),
+            'step_volume': reopened.Volume})
+
+    def after_scene(self, *args):
+        # Diagnostic barrier only. It changes the pipeline; do not subtract this
+        # number from unsynchronized frame times as a predicted speedup.
+        if not self.running or not self.actions_in_frame:
+            return
+        action = next((arg for arg in args if hasattr(arg, 'getTypeId')), None)
+        name, render = self.actions_in_frame[-1]
+        if (name != 'SoBoxSelectionRenderAction' or action is None
+                or str(action.getTypeId().getName()) != name):
+            return
+        if self.statistics is not None:
+            self.sample_statistics(self.statistics.end)
+        enter = time.perf_counter()
+        valid = bool(self.tail_gl.wglGetCurrentContext())
+        if valid and self.tail_probe == 'finish':
+            self.tail_gl.glFinish()
+        elif valid and self.tail_probe == 'flush':
+            self.tail_gl.glFlush()
+        leave = time.perf_counter()
+        self.detail.append([self.frame, render, (enter - self.started) * 1000,
+                            (leave - self.started) * 1000, valid])
+
+    def sample_statistics(self, callback):
+        try:
+            callback(self.frame)
+        except Exception:
+            # Refuse another measurement in a context with uncertain query state.
+            self.statistics_failed = True
+            self.running = False
+            self.timer.stop()
+            save_json('error.json', {'traceback': traceback.format_exc()})
+
+    def gl_callback(self, *args):
+        self.draws += 1
+        if self.running and self.swap_widget is not None:
+            action = next((arg for arg in args if hasattr(arg, "getTypeId")), None)
+            kind = str(action.getTypeId().getName()) if action is not None else repr([type(a).__name__ for a in args])
+            self.action_counts[kind] = self.action_counts.get(kind, 0) + 1
+            self.actions_in_frame.append((kind, (time.perf_counter() - self.started) * 1000))
+            if self.statistics is not None and kind == 'SoBoxSelectionRenderAction':
+                self.sample_statistics(self.statistics.begin)
+        if self.renderer:
+            return
+        try:
+            gl = ctypes.WinDLL('opengl32.dll')
+            gl.glGetString.restype = ctypes.c_char_p
+            values = {}
+            for key, enum in [('vendor', 0x1F00), ('renderer', 0x1F01), ('version', 0x1F02)]:
+                value = gl.glGetString(enum)
+                values[key] = value.decode(errors='replace') if value else None
+            if values['renderer']:
+                self.renderer = values
+        except Exception:
+            self.renderer = {'error': traceback.format_exc()}
+
+    def configure_render_cache(self, mode):
+        # Disposable benchmark document only. Cache drawing commands, never pixels.
+        if mode not in ('baseline', 'on'):
+            raise ValueError('Expected PDE_CAD_RENDER_CACHE=baseline or on')
+        roots = []
+        for obj in self.doc.Objects:
+            root = obj.ViewObject.RootNode
+            field = root.getField('renderCaching')
+            if field is None:
+                raise RuntimeError('Missing renderCaching on ' + obj.Name)
+            before = field.getValue()
+            if mode == 'on':
+                field.setValue(coin.SoSeparator.ON)
+            after = field.getValue()
+            if after != (coin.SoSeparator.ON if mode == 'on' else before):
+                raise RuntimeError('Unexpected renderCaching on ' + obj.Name)
+            roots.append([str(root.getTypeId().getName()), str(before), str(after)])
+        if not roots:
+            raise RuntimeError('Empty cache benchmark')
+        save_json('roots.json', roots)
+
+    def ready(self):
+        if PEER_TEST and os.environ.get("PDE_CAD_TABS") == "1":
+            try:
+                self.marker = TabMarker(Gui.getMainWindow())
+            except Exception:
+                save_json("error.json", {"traceback": traceback.format_exc()})
+                return
+        if PEER_TEST and os.environ.get("PDE_CAD_MODEL") == "brep":
+            try:
+                self.load_brep()
+            except Exception:
+                save_json("error.json", {"traceback": traceback.format_exc()})
+                return
+        if PEER_TEST and 'PDE_CAD_RENDER_CACHE' in os.environ:
+            try:
+                self.configure_render_cache(os.environ['PDE_CAD_RENDER_CACHE'])
+            except Exception:
+                save_json('error.json', {'traceback': traceback.format_exc()})
+                return
+        self.view.redraw()
+        if PEER_TEST:
+            renderer = self.renderer.get("renderer", "").lower()
+            warp = os.environ.get("GALLIUM_DRIVER") == "d3d12"
+            if not (renderer == "d3d12 (microsoft basic render driver)" if warp else renderer.startswith("llvmpipe")):
+                save_json("error.json", {"error": "Unexpected CPU renderer", "renderer": self.renderer})
+                return
+            if os.environ.get("PDE_CAD_TRACE") == "1":
+                widget_type = QtGui.QWidget
+                if self.trace_compose:
+                    # Load the concrete binding before Qt wraps the child as QWidget.
+                    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+                    widget_type = QOpenGLWidget
+                views = [w for w in Gui.getMainWindow().findChildren(widget_type)
+                         if w.isVisible() and hasattr(w, 'frameSwapped')]
+                if views:
+                    self.swap_widget = max(views, key=lambda w: w.width() * w.height())
+                    self.swap_widget.frameSwapped.connect(self.on_swap)
+                    if self.trace_compose:
+                        self.swap_widget.aboutToCompose.connect(self.on_compose)
+                else:
+                    save_json("error.json", {"error": "No visible swap signal for traced rotation"})
+                    return
+            if PRESENT_TEST:
+                try:
+                    if self.swap_widget is None or not os.environ.get('PORTAL_PRESENT_LAB'):
+                        raise RuntimeError('Present test requires traced window and isolated mapping')
+                    if self.tail_probe == 'statistics':
+                        raise RuntimeError('Run synchronous counters and streaming separately')
+                    # Only the producer shipped next to this diagnostic macro.
+                    import runpy
+                    source = Path(self.ready.__code__.co_filename)
+                    if not source.is_absolute() or source.name != 'webrtc_cpu_benchmark.FCMacro':
+                        raise RuntimeError('Unexpected present macro path')
+                    producer = runpy.run_path(str(source.with_name('qt_present_lab.py')))
+                    self.present = producer['PresentLab'](Gui.getMainWindow(), self.swap_widget)
+                    self.view.redraw()
+                    # Only wait at low latency for the first command in this lab.
+                    self.control.start(12)
+                except Exception:
+                    save_json('error.json', {'traceback': traceback.format_exc()})
+                    return
+            def record_layout():
+                visible = [dict(kind=w.metaObject().className(), name=w.objectName(),
+                                size=[w.width(), w.height()], origin=[w.x(), w.y()])
+                           for w in QtGui.QGuiApplication.instance().topLevelWidgets() if w.isVisible()]
+                save_json('layout.json', visible)
+            QtCore.QTimer.singleShot(1500, record_layout)
+        # The callback has captured the actual GL renderer. Keeping a Python callback
+        # in every render traversal prevents a representative cache/performance run.
+        if not (PEER_TEST and os.environ.get("PDE_CAD_TRACE") == "1"
+                and os.environ.get("PDE_CAD_SCENE_TRACE", "1") == "1"):
+            self.view.getSceneGraph().removeChild(self.callback)
+        save_json('ready.json', {'pid': os.getpid(), 'renderer': self.renderer, 'mesh_facets': self.mesh_facets, 'freecad': App.Version(), 'mode': os.environ.get('PORTAL_RENDER_MODE', 'default'),
+                                 'markerScale': self.marker.devicePixelRatioF() if self.marker else None})
+        self.screenshot('ready.png')
+
+    def on_compose(self):
+        if self.running:
+            self.compose_starts.append((time.perf_counter() - self.started) * 1000)
+
+    def on_swap(self):
+        if self.running:
+            if (self.marker is not None and self.marker.tabs_us and len(self.marker.tabs_us[-1]) == 2
+                    and self.marker.next_swap_us[-1] is None):
+                self.marker.next_swap_us[-1] = time.time_ns() // 1000
+            now = (time.perf_counter() - self.started) * 1000
+            if self.trace_compose:
+                # Keep missing or repeated signals visible instead of pairing across swaps.
+                self.compose_events.append(self.compose_starts)
+                self.compose_starts = []
+            if self.swaps and [a[0] for a in self.actions_in_frame] == ['SoGetBoundingBoxAction', 'SoBoxSelectionRenderAction']:
+                bounds, render = (a[1] for a in self.actions_in_frame)
+                self.swap_phases.append([bounds - self.swaps[-1], render - bounds, now - render])
+            self.actions_in_frame.clear()
+            self.swaps.append(now)
+            self.frame_ids.append(self.frame)
+            self.draw_counts.append(self.draws)
+            if self.swap_paced and self.waiting_for_swap:
+                self.waiting_for_swap = False
+                self.timer.start(0)
+
+    def screenshot(self, name):
+        if PEER_TEST:
+            return  # The peer test records the application canvas only.
+        app = QtGui.QGuiApplication.instance()
+        app.primaryScreen().grabWindow(0).save(str(ROOT / name))
+
+    def poll(self):
+        try:
+            path = ROOT / 'command.json'
+            if not path.exists():
+                return
+            cmd = json.loads(path.read_text(encoding='utf-8-sig'))
+            if cmd['id'] == self.last_command:
+                return
+            if PRESENT_TEST:
+                self.control.start(250)
+            self.last_command = cmd['id']
+            if self.statistics_failed and cmd.get('action') != 'quit':
+                return
+            if cmd.get('action') == 'load_brep':
+                self.load_brep()
+                return
+            if cmd.get('action') == 'quit':
+                App.closeDocument(self.doc.Name)
+                Gui.getMainWindow().close()
+                return
+            if self.running:
+                return
+            window = Gui.getMainWindow()
+            if not PEER_TEST:
+                window.raise_()
+                window.activateWindow()
+            repeat_view = PEER_TEST and (self.tail_probe == 'statistics'
+                                         or os.environ.get('PDE_CAD_REPEAT_VIEW') == '1')
+            # A first rotation of the already displayed scene is not a camera
+            # fit. Keep the existing behavior for every other benchmark.
+            keep_view = PRESENT_TEST and cmd.get('keep_view') is True
+            if keep_view and self.frame:
+                raise ValueError('Use a fresh application for a current-view rotation')
+            if repeat_view and not keep_view:
+                # fitAll otherwise fits the last rotation of the preceding trial.
+                self.spin.rotation.setValue(coin.SbRotation(0., 0., 0., 1.))
+                self.view.viewAxonometric()
+            if not keep_view:
+                self.view.fitAll()
+            if repeat_view or keep_view:
+                save_json(cmd['id'] + '-camera.json', {'camera': self.view.getCamera(),
+                          'window': [window.width(), window.height(), window.devicePixelRatioF()]})
+            if cmd.get('action') == 'framebuffer':
+                self.control.stop()
+                try:
+                    self.probe_framebuffer(cmd['id'], cmd.get('pump') is True)
+                finally:
+                    self.control.start(250)
+                return
+            if self.tail_probe == 'statistics':
+                self.statistics = SceneStatistics(self.tail_gl, timed=os.environ.get('PDE_CAD_SCENE_TIME') == '1')
+            self.cmd = cmd
+            self.times = []
+            self.frame = 0
+            self.draws = 0
+            self.swaps = []
+            self.draw_counts = []
+            self.action_counts = {}
+            self.actions_in_frame = []
+            self.frame_ids = []
+            self.detail = []
+            self.swap_phases = []
+            self.compose_starts = []
+            self.compose_events = []
+            self.waiting_for_swap = False
+            self.swap_timeouts = 0
+            self.cpu0 = time.process_time()
+            self.main0 = time.thread_time()
+            self.started = time.perf_counter()
+            if self.marker is not None:
+                self.marker.raise_()
+            if PEER_TEST:
+                save_json(cmd['id'] + '-started.json', {'pid': os.getpid()})
+            self.running = True
+            self.timer.start(int(cmd.get('interval_ms', 1)))
+        except Exception:
+            save_json('error.json', {'traceback': traceback.format_exc()})
+
+    def probe_framebuffer(self, name, pump):
+        # Bounded, diagnostic-only render + readback inside this disposable
+        # application's own viewport. Never a substitute for full-window FPS.
+        if not self.trace_compose or self.swap_widget is None:
+            raise RuntimeError('Framebuffer probe requires a traced test viewport')
+        view = self.swap_widget
+        samples = []
+        first = previous = None
+        draws = self.draws
+        started = time.perf_counter()
+        while time.perf_counter() - started < 1.5:
+            before = time.perf_counter()
+            rotation = App.Rotation(App.Vector(0.4, 1, 0.2), (before - started) * 50)
+            self.spin.rotation.setValue(coin.SbRotation(*rotation.Q))
+            if pump:
+                QtCore.QCoreApplication.processEvents()
+            image = view.grabFramebuffer()
+            end = time.perf_counter()
+            if image.isNull() or (previous is not None and image.size() != previous.size()):
+                raise RuntimeError('Missing or resized test framebuffer')
+            if first is None:
+                first = image
+            samples.append([(end - started) * 1000, (end - before) * 1000,
+                            previous is not None and image != previous])
+            previous = image
+        elapsed = time.perf_counter() - started
+        if first is None or not first.save(str(ROOT / (name + '-first.png'))) or not previous.save(str(ROOT / (name + '-last.png'))):
+            raise RuntimeError('Cannot save framebuffer evidence')
+        save_json(name + '.json', {'pid': os.getpid(), 'model': self.model_name,
+            'mesh_facets': self.mesh_facets, 'size': [first.width(), first.height()],
+            'elapsed_s': elapsed, 'samples': samples, 'pump': pump, 'draws': self.draws - draws})
+
+    def tick(self):
+        try:
+            now = time.perf_counter()
+            if now - self.started >= self.cmd.get('seconds', 30):
+                self.timer.stop()
+                self.running = False
+                if self.statistics is not None:
+                    # Do not emit the regular benchmark / swaps files: queries block rendering.
+                    self.statistics_failed = True
+                    window = Gui.getMainWindow()
+                    save_json(self.cmd['id'] + '-pipeline.json', {
+                        'metric': 'synchronous_scene_counters', 'renderer': self.renderer,
+                        'model': self.model_name, 'mesh_facets': self.mesh_facets,
+                        'window': [window.width(), window.height(), window.devicePixelRatioF()],
+                        'rows': self.statistics.report(self.frame_ids)})
+                    self.statistics_failed = False
+                    return
+                elapsed = now - self.started
+                cores = (time.process_time() - self.cpu0) / elapsed
+                main = (time.thread_time() - self.main0) / elapsed
+                if self.marker is not None:
+                    save_json(self.cmd['id'] + '-tabs.json', {'received': self.marker.received,
+                                                             'timings': self.marker.tabs_us,
+                                                             'next_swap_us': self.marker.next_swap_us})
+                if self.swap_widget is not None:
+                    if self.trace_compose:
+                        save_json(self.cmd['id'] + '-compose.json', {
+                            'pid': os.getpid(), 'starts_ms': self.compose_events,
+                            'trailing_ms': self.compose_starts})
+                    save_json(self.cmd['id'] + '-swaps.json', {
+                        'widget': self.swap_widget.metaObject().className(),
+                        'size': [self.swap_widget.width(), self.swap_widget.height()],
+                        'swaps_ms': self.swaps, 'draw_counts': self.draw_counts, 'actions': self.action_counts,
+                        'swap_phases_ms': self.swap_phases, 'frame_ids': self.frame_ids,
+                        'tail_probe': self.tail_probe, 'detail': self.detail,
+                        'swap_paced': self.swap_paced, 'swap_timeouts': self.swap_timeouts})
+                values = sorted(self.times)
+                save_json(self.cmd['id'] + '.json', {'id': self.cmd['id'], 'model': self.model_name, 'renderer': self.renderer, 'mesh_facets': self.mesh_facets, 'draws': self.draws, 'active': Gui.getMainWindow().isActiveWindow(), 'frames': self.frame, 'cores': round(cores, 3), 'main': round(main, 3), 'elapsed_s': elapsed, 'effective_fps': self.frame / elapsed, 'redraw_mean_ms': sum(values) / max(1, len(values)), 'redraw_p95_ms': values[min(len(values) - 1, int(len(values) * .95))] if values else 0, 'target_interval_ms': self.cmd.get('interval_ms', 1)})
+                self.screenshot(self.cmd['id'] + '.png')
+                return
+            start = time.perf_counter()
+            if self.swap_paced:
+                if self.waiting_for_swap:
+                    self.swap_timeouts += 1
+                self.waiting_for_swap = True
+                self.timer.start(100)
+            # Compare the same poses across runs, independent of synchronous query cost.
+            angle = self.frame * self.statistics.angle_step if self.statistics is not None else (now - self.started) * 50
+            rotation = App.Rotation(App.Vector(0.4, 1, 0.2), angle)
+            self.spin.rotation.setValue(coin.SbRotation(*rotation.Q))
+            if PEER_TEST and os.environ.get("PDE_CAD_REDRAW") == "1":
+                self.view.redraw()
+            if self.frame in (10, 35):
+                self.screenshot(self.cmd['id'] + str(self.frame) + '.png')
+            self.times.append((time.perf_counter() - start) * 1000)
+            self.frame += 1
+            if self.swap_paced:
+                return
+            minimum = 0 if PEER_TEST and self.cmd.get('interval_ms') == 0 else 1
+            self.timer.start(max(minimum, int(self.cmd.get('interval_ms', 1) - (time.perf_counter() - start) * 1000)))
+        except Exception:
+            self.timer.stop()
+            self.running = False
+            save_json('error.json', {'traceback': traceback.format_exc()})
+
+try:
+    portal_cpu_benchmark = CpuBenchmark()
+except Exception:
+    save_json('error.json', {'traceback': traceback.format_exc()})

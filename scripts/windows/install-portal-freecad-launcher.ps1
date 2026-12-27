@@ -279,6 +279,18 @@ try {
     $backupDirectory = $null
 
     if ($changed) {
+        # Verify replacement access before changing any managed file or registry value.
+        foreach ($path in @($launcherSourcePath, $launcherPath, $legacyLauncherPath, $manifestPath)) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try {
+                    $handle = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+                    $handle.Dispose()
+                }
+                catch {
+                    throw "Launcher deployment file is in use or read-only: $path. Close its RemoteApp session before updating. $($_.Exception.Message)"
+                }
+            }
+        }
         New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null
         $temporaryExecutable = "$launcherPath.new"
         Remove-Item -LiteralPath $temporaryExecutable -Force -ErrorAction SilentlyContinue

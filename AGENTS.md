@@ -161,6 +161,15 @@ Do not lie to yourself about the current test suite.
 - `python -m pytest tests\test_file_router.py -v` currently ends in failure for that reason.
 - If you need trustworthy tests, rewrite this file into real pytest tests before claiming green coverage.
 
+## Environment Pre-Flight Gate (Mandatory)
+
+Before proposing performance tuning, engine/codec selection, multi-user concurrency estimates, or server migrations, **never assume the runtime environment supports what exists in source code**:
+
+- Complete the **L1–L6 Pre-Flight Gate** (virtualization/CPU ISA/RAM ballooning/disk placement, exact OS Build/API/licensing, real end-to-end LAN vs VPN bandwidth & RTT, live driver/config existence & dead-code check, staged startup logs/I/O boundaries, and active source-of-truth branch/container mount).
+- Every claim about hardware, OS support, configs, or concurrency must cite live command output as `[已验证]`, or explicitly mark `[未核实]`.
+- Separate **admin/infra-blocked items** (VM CPU model, migration, disk expansion, RDS/CALs, GPU) from **code-actionable items**.
+- Load `.agents/skills/env-preflight-gate/SKILL.md` for the full procedure, read-only probe scripts, and on-demand pitfall references. Do **not** paste long postmortems or full checklists into `AGENTS.md` — store them under hub skills' `references/` so they load strictly on demand.
+
 ## Practical Agent Guidance
 
 - Prefer editing existing files over adding layers. This repo is intentionally direct.

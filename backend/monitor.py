@@ -2,6 +2,7 @@
 实时监控 - 心跳追踪与会话管理
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -34,6 +35,7 @@ SESSION_RECLAIMED_RESPONSES = {
     },
 }
 DEFAULT_SESSION_RECLAIM_REASON = "admin"
+MEDIA_CLEANUP_TIMEOUT = 2.0
 
 
 # ---- 请求模型 ----
@@ -72,6 +74,10 @@ def _reclaimed_response(reclaim_reason: str) -> JSONResponse:
         reclaim_reason,
         SESSION_RECLAIMED_RESPONSES[DEFAULT_SESSION_RECLAIM_REASON],
     )
+    if reclaim_reason in ("rds_admin", "rds_idle", "rds_exit"):
+        # Stop the old player's input loop, but do not claim capacity is free.
+        payload = {"code": "session_reclaimed", "reason": reclaim_reason.removeprefix("rds_"),
+                   "detail": "该会话正在结束，服务器尚未确认席位释放。"}
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content=payload,
@@ -140,20 +146,73 @@ def heartbeat(req: HeartbeatRequest, user: UserInfo = Depends(get_current_user))
     return {"ok": True}
 
 
+async def _close_media_socket(socket):
+    if socket is None:
+        return
+    try:
+        await asyncio.wait_for(
+            socket.close(code=4409, reason="session_closed"), MEDIA_CLEANUP_TIMEOUT
+        )
+    except Exception:
+        logger.warning("关闭已结束会话的媒体连接失败", exc_info=True)
+
+
+async def _release_stream_session(session_id: str):
+    """Terminal only. A browser reload detaches media but keeps the binding."""
+    try:
+        from backend.webrtc_router import signaling_hub
+    except ModuleNotFoundError as exc:
+        if exc.name != "backend.webrtc_router":
+            raise
+        return  # Guacamole-only build
+
+    binding = signaling_hub.get_session(session_id)
+    if not binding:
+        return
+    # Detach before yielding: a second beacon or reconnect must not claim this session.
+    signaling_hub.release_session(session_id)
+    scoped = None
+    if binding.app_launch.get("remoteapp_sidecar") and binding.agent_id == f"session_{session_id}":
+        scoped = signaling_hub.resolve_agent(stream_agent_id=binding.agent_id)
+
+    async def stop():
+        # An already accepted start must finish before the final stop.
+        async with binding.media_lock:
+            sent = await signaling_hub.send_to_agent(
+                binding.agent_id, {"type": "stop_session", "session_id": session_id}
+            )
+            if not sent and binding.start_message:
+                logger.warning("未能发送停流通知，未确认 Agent 已停止")
+
+    async def stop_agent():
+        try:
+            await asyncio.wait_for(stop(), MEDIA_CLEANUP_TIMEOUT)
+        except TimeoutError:
+            logger.warning("等待媒体停流超时，未确认 Agent 已停止")
+        finally:
+            binding.start_message = {}
+            binding.client_ws = None
+        if scoped is not None:
+            signaling_hub.unregister_agent(binding.agent_id, websocket=scoped.websocket)
+            await _close_media_socket(scoped.websocket)
+
+    await asyncio.gather(_close_media_socket(binding.client_ws), stop_agent())
+
+
 @router.post("/session-end")
-def session_end(req: SessionEndRequest):
-    """关闭会话: sendBeacon 调用, 无 JWT (浏览器限制).
-    安全性依赖 session_id UUID 的不可猜测性。
-    """
+async def session_end(req: SessionEndRequest):
+    """A beacon cannot release a supervised seat or end a reconnected tab."""
     rows = db.execute_update(
         """
         UPDATE active_session
         SET status = 'disconnected', ended_at = NOW()
         WHERE session_id = %(sid)s AND status IN ('active', 'reclaim_pending')
+          AND (reclaim_reason IS NULL OR reclaim_reason NOT IN ('rds_owned','rds_admin','rds_idle','rds_exit'))
         """,
         {"sid": req.session_id},
     )
     if rows > 0:
+        await _release_stream_session(req.session_id)
         dispatch_ready_queue_entries()
     return {"ok": True}
 
@@ -243,7 +302,8 @@ def monitor_sessions(admin: UserInfo = Depends(require_admin)):
     rows = db.execute_query(
         """
         SELECT s.session_id, s.user_id, u.username, u.display_name,
-               a.name AS app_name, s.started_at, s.last_heartbeat, s.status,
+               a.name AS app_name, s.active_engine, s.active_tier,
+               s.started_at, s.last_heartbeat, s.status,
                TIMESTAMPDIFF(SECOND, s.started_at, NOW()) AS duration_seconds
         FROM active_session s
         JOIN portal_user u ON s.user_id = u.id
@@ -267,10 +327,11 @@ def monitor_sessions(admin: UserInfo = Depends(require_admin)):
 
 # ---- 后台清理任务 ----
 
-def cleanup_stale_sessions():
+async def cleanup_stale_sessions():
     """按资源池 stale 策略回收失联会话。"""
     reclaimed = pool_service.reclaim_stale_sessions()
     if reclaimed:
+        await asyncio.gather(*(_release_stream_session(str(item["session_id"])) for item in reclaimed))
         from backend.router import guac_service
         for item in reclaimed:
             invalidate_user_session_if_safe(
@@ -283,12 +344,14 @@ def cleanup_stale_sessions():
     return len(reclaimed)
 
 
-def cleanup_idle_sessions():
+def cleanup_idle_sessions(*, notify=None):
     """按资源池 idle 策略回收空闲会话。"""
     reclaimed = pool_service.reclaim_idle_sessions()
     if reclaimed:
         from backend.router import guac_service
         for item in reclaimed:
+            if notify is not None:
+                notify(str(item["session_id"]))
             invalidate_user_session_if_safe(
                 guac_service,
                 int(item["user_id"]),

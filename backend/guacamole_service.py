@@ -5,6 +5,7 @@ Guacamole 服务层
 核心设计: per-user session 复用，解决 localStorage 多标签冲突
 """
 
+import asyncio
 import base64
 import logging
 import time
@@ -156,6 +157,31 @@ class GuacamoleService:
             ttl_seconds=expire_minutes * 60 - 60,
             db=db,
         )
+        self._http_client: httpx.AsyncClient | None = None
+        self._http_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """按当前事件循环复用 keep-alive AsyncClient，减少每次启动建连开销。"""
+        loop = asyncio.get_running_loop()
+        if (
+            self._http_client is None
+            or self._http_client.is_closed
+            or self._http_loop is not loop
+        ):
+            self._http_client = httpx.AsyncClient(
+                timeout=10.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=30.0),
+            )
+            self._http_loop = loop
+        return self._http_client
+
+    async def aclose(self):
+        """关闭复用的 HTTP 连接池。"""
+        client = self._http_client
+        self._http_client = None
+        self._http_loop = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     def invalidate_all_sessions(self):
         """清空所有用户的 Guacamole session 缓存"""
@@ -183,13 +209,14 @@ class GuacamoleService:
         因为 JSON auth 数据源的 /api/session/data 会返回 404。
         """
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                resp = await client.get(
-                    f"{self.internal_url}/api/session/data"
-                    f"/json/self/permissions",
-                    params={"token": auth_token},
-                )
-                return resp.status_code == 200
+            client = self._get_http_client()
+            resp = await client.get(
+                f"{self.internal_url}/api/session/data"
+                f"/json/self/permissions",
+                params={"token": auth_token},
+                timeout=3.0,
+            )
+            return resp.status_code == 200
         except Exception:
             logger.warning(
                 "Guacamole token 验证失败（网络错误）",
@@ -214,12 +241,13 @@ class GuacamoleService:
         encrypted_data = self.crypto.encrypt(payload)
 
         token_url = f"{self.internal_url}/api/tokens"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                token_url,
-                data={"data": encrypted_data},
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-            )
+        client = self._get_http_client()
+        resp = await client.post(
+            token_url,
+            data={"data": encrypted_data},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=10.0,
+        )
 
         if resp.status_code != 200:
             logger.error(

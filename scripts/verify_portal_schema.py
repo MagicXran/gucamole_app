@@ -52,7 +52,7 @@ REQUIRED_COLUMNS = {
     },
     "launch_queue": {"request_mode", "platform_task_id"},
     "active_session": {"pool_id", "queue_id", "last_activity_at", "reclaim_reason"},
-    "portal_user": {"quota_bytes", "department"},
+    "portal_user": {"quota_bytes", "department", "auth_version"},
     "app_binding": {"binding_kind", "worker_group_id", "runtime_config_json"},
     "remote_app_script_profile": {"executor_key", "scratch_root"},
     "worker_group": {"group_key", "max_claim_batch"},

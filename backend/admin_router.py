@@ -13,6 +13,7 @@ from backend.database import db
 from backend.auth import require_admin
 from backend.audit import log_action
 from backend.router import guac_service
+from backend.request_utils import get_client_ip
 from backend.resource_pool_service import ResourcePoolService
 from backend.script_profiles import get_script_profile, list_script_profiles, resolve_script_runtime_settings
 from backend.vscode_policy_service import (
@@ -451,7 +452,7 @@ def create_vscode_control_profile(
     except VscodePolicyError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
     guac_service.invalidate_all_sessions()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id,
         admin.username,
@@ -485,7 +486,7 @@ def update_vscode_control_profile(
         code = status.HTTP_404_NOT_FOUND if "不存在" in str(exc) else status.HTTP_400_BAD_REQUEST
         raise HTTPException(code, str(exc))
     guac_service.invalidate_all_sessions()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id,
         admin.username,
@@ -514,7 +515,7 @@ def delete_vscode_control_profile(
     except VscodePolicyError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
     guac_service.invalidate_all_sessions()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id,
         admin.username,
@@ -679,7 +680,7 @@ def create_app(
         )
         app = _get_app_admin_row(int(app["id"]), conn=conn)
     guac_service.invalidate_all_sessions()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_create_app",
         "app", app["id"], req.name,
@@ -785,7 +786,7 @@ def update_app(
         )
     guac_service.invalidate_all_sessions()
     pool_service.cleanup_invalid_queue_entries(requested_app_id=app_id)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_update_app",
         "app", app_id, existing["name"],
@@ -833,7 +834,7 @@ def delete_app(
         )
     guac_service.invalidate_all_sessions()
     pool_service.cleanup_invalid_queue_entries(requested_app_id=app_id)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_delete_app",
         "app", app_id, existing["name"], ip_address=client_ip,
@@ -898,7 +899,7 @@ def create_user(
         "SELECT id, username, display_name, department, is_admin, is_active FROM portal_user WHERE username = %(u)s",
         {"u": req.username}, fetch_one=True,
     )
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_create_user",
         "user", user["id"], req.username, ip_address=client_ip,
@@ -922,6 +923,7 @@ def update_user(
 
     set_parts = []
     params = {"id": user_id}
+    bump_auth_version = False
 
     if req.display_name is not None:
         set_parts.append("display_name = %(display_name)s")
@@ -930,21 +932,31 @@ def update_user(
         set_parts.append("department = %(department)s")
         params["department"] = req.department
     if req.is_admin is not None:
-        set_parts.append("is_admin = %(is_admin)s")
-        params["is_admin"] = 1 if req.is_admin else 0
+        is_admin = 1 if req.is_admin else 0
+        if is_admin != int(existing.get("is_admin", 0)):
+            set_parts.append("is_admin = %(is_admin)s")
+            params["is_admin"] = is_admin
+            bump_auth_version = True
     if req.is_active is not None:
-        set_parts.append("is_active = %(is_active)s")
-        params["is_active"] = 1 if req.is_active else 0
+        is_active = 1 if req.is_active else 0
+        if is_active != int(existing.get("is_active", 0)):
+            set_parts.append("is_active = %(is_active)s")
+            params["is_active"] = is_active
+            bump_auth_version = True
     if req.password:
         hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         set_parts.append("password_hash = %(password_hash)s")
         params["password_hash"] = hashed
+        bump_auth_version = True
     if req.quota_gb is not None:
         if req.quota_gb <= 0:
             set_parts.append("quota_bytes = NULL")
         else:
             set_parts.append("quota_bytes = %(quota_bytes)s")
             params["quota_bytes"] = int(req.quota_gb * 1073741824)
+
+    if bump_auth_version:
+        set_parts.append("auth_version = auth_version + 1")
 
     if not set_parts:
         return db.execute_query(
@@ -956,7 +968,7 @@ def update_user(
         f"UPDATE portal_user SET {', '.join(set_parts)} WHERE id = %(id)s", params,
     )
     guac_service.invalidate_user_session(f"portal_u{user_id}")
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_update_user",
         "user", user_id, existing["username"], ip_address=client_ip,
@@ -983,10 +995,10 @@ def delete_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "不能删除自己")
 
     db.execute_update(
-        "UPDATE portal_user SET is_active = 0 WHERE id = %(id)s", {"id": user_id},
+        "UPDATE portal_user SET is_active = 0, auth_version = auth_version + 1 WHERE id = %(id)s", {"id": user_id},
     )
     guac_service.invalidate_user_session(f"portal_u{user_id}")
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_delete_user",
         "user", user_id, existing["username"], ip_address=client_ip,
@@ -1061,7 +1073,7 @@ def update_user_acl(
     guac_service.invalidate_all_sessions()
     pool_service.cleanup_invalid_queue_entries(user_id=user_id)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_update_acl",
         "user", user_id, user["username"],

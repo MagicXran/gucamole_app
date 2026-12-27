@@ -4,13 +4,14 @@ from backend.audit import log_action
 from backend.auth import get_current_user
 from backend.booking_service import BookingService
 from backend.models import BookingCreateRequest, BookingRecordResponse, UserInfo
+from backend.request_utils import get_client_ip
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
 service = BookingService()
 
 
 def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+    return get_client_ip(request, default="") or None
 
 
 @router.get("", response_model=list[BookingRecordResponse])

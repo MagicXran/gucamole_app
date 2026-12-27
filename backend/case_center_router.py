@@ -13,6 +13,7 @@ from backend.models import (
     CaseTransferResponse,
     UserInfo,
 )
+from backend.request_utils import get_client_ip
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
@@ -30,7 +31,7 @@ def list_cases(_user: UserInfo = Depends(get_current_user)):
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 
 @router.get("/{case_id}", response_model=CaseDetailResponse)

@@ -12,6 +12,7 @@ from backend.audit import log_action
 from backend.auth import require_admin
 from backend.database import db
 from backend.models import UserInfo
+from backend.request_utils import get_client_ip
 from backend.worker_repository import MySQLWorkerRepository
 
 
@@ -40,7 +41,7 @@ worker_admin_service = WorkerAdminService(repo=MySQLWorkerRepository(db))
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 
 @router.post("/groups", status_code=201)

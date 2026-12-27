@@ -28,6 +28,7 @@ from backend.vscode_policy_service import (
 )
 from backend.auth import get_current_user
 from backend.audit import log_action
+from backend.request_utils import get_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +339,7 @@ async def launch_app(
                 queue_id=int(decision["queue_id"]),
                 last_error=failure_reason,
             )
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = get_client_ip(request)
         log_action(
             user_id=user.user_id,
             username=user.username,
@@ -356,8 +357,11 @@ async def launch_app(
 
     # 4. 复用或创建 session → 拿 URL
     #    动态跟随请求的 Host，确保 redirect 指向客户端实际访问的地址
-    host = request.headers.get("host") or request.headers.get("x-forwarded-host", "")
-    scheme = request.headers.get("x-forwarded-proto", "http")
+    host = (
+        request.headers.get("host")
+        or request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    )
+    scheme = (request.headers.get("x-forwarded-proto", "http").split(",")[0].strip() or "http")
     dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
 
     guac_username = f"portal_u{user.user_id}"
@@ -382,7 +386,7 @@ async def launch_app(
         )
 
     # 5. 审计: 启动应用
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         user_id=user.user_id, username=user.username, action="launch_app",
         target_type="app",

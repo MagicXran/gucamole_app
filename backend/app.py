@@ -124,6 +124,10 @@ async def lifespan(app: FastAPI):
             await t
         except asyncio.CancelledError:
             pass
+    router_mod = sys.modules.get("backend.router")
+    guac_svc = getattr(router_mod, "guac_service", None) if router_mod is not None else None
+    if guac_svc is not None and hasattr(guac_svc, "aclose"):
+        await guac_svc.aclose()
     logger.info("Portal 已关闭", extra=log_extra("portal_shutdown_completed"))
 
 
@@ -226,6 +230,15 @@ def create_app() -> FastAPI:
     )
     app.state.cleanup_interval_seconds = int(
         config.get("monitor", {}).get("cleanup_interval_seconds", DEFAULT_CLEANUP_INTERVAL)
+    )
+    from backend.request_utils import parse_bool, parse_forwarded_allow_ips
+
+    api_cfg = config.get("api", {})
+    app.state.trust_proxy_headers = parse_bool(
+        api_cfg.get("trust_proxy_headers", False), default=False
+    )
+    app.state.forwarded_allow_ips = parse_forwarded_allow_ips(
+        api_cfg.get("forwarded_allow_ips", [])
     )
 
     app.add_middleware(

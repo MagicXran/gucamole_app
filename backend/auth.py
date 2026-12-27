@@ -15,6 +15,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from backend.database import db, CONFIG
 from backend.models import LoginRequest, LoginResponse, UserInfo
 from backend.audit import log_action
+from backend.request_utils import get_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -63,22 +64,41 @@ def _verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
 
 
-def _create_token(user_id: int, username: str, display_name: str, is_admin: bool) -> str:
+def _create_token(
+    user_id: int,
+    username: str,
+    display_name: str,
+    is_admin: bool,
+    auth_version: int = 1,
+) -> str:
     """生成 JWT"""
     payload = {
         "user_id": user_id,
         "username": username,
         "display_name": display_name,
         "is_admin": is_admin,
+        "auth_version": int(auth_version),
         "exp": datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
+def _load_user_auth_state(user_id: int):
+    return db.execute_query(
+        """
+        SELECT id, username, display_name, is_admin, is_active, auth_version
+        FROM portal_user
+        WHERE id = %(user_id)s
+        """,
+        {"user_id": user_id},
+        fetch_one=True,
+    )
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
 ) -> UserInfo:
-    """FastAPI 依赖: 从 JWT 提取当前用户信息"""
+    """FastAPI 依赖: 从 JWT 提取当前用户信息并校验 auth_version"""
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -88,18 +108,31 @@ def get_current_user(
         payload = jwt.decode(
             credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM]
         )
+        user = _load_user_auth_state(payload["user_id"])
+        if not user or not bool(user.get("is_active", 0)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="用户已被禁用",
+            )
+        if int(payload.get("auth_version", 0)) != int(user.get("auth_version", 0)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="登录状态已失效，请重新登录",
+            )
         return UserInfo(
-            user_id=payload["user_id"],
-            username=payload["username"],
-            display_name=payload.get("display_name", ""),
-            is_admin=payload.get("is_admin", False),
+            user_id=user["id"],
+            username=user["username"],
+            display_name=user.get("display_name", ""),
+            is_admin=bool(user.get("is_admin", 0)),
         )
+    except HTTPException:
+        raise
     except jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="登录已过期，请重新登录",
         )
-    except jwt.InvalidTokenError:
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="无效的认证令牌",
@@ -119,8 +152,8 @@ def require_admin(user: UserInfo = Depends(get_current_user)) -> UserInfo:
 @router.post("/login", response_model=LoginResponse)
 def login(req: LoginRequest, request: Request):
     """用户登录，返回 JWT"""
-    # 速率限制: 每个 IP 每分钟最多 5 次登录尝试
-    client_ip = request.client.host if request.client else "unknown"
+    # 速率限制: 每个真实客户端 IP 每分钟最多 5 次登录尝试
+    client_ip = get_client_ip(request)
     if not _login_limiter.check(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -128,7 +161,7 @@ def login(req: LoginRequest, request: Request):
         )
 
     query = """
-        SELECT id, username, password_hash, display_name, is_admin
+        SELECT id, username, password_hash, display_name, is_admin, auth_version
         FROM portal_user
         WHERE username = %(username)s AND is_active = 1
     """
@@ -145,7 +178,13 @@ def login(req: LoginRequest, request: Request):
         )
 
     is_admin = bool(user.get("is_admin", 0))
-    token = _create_token(user["id"], user["username"], user["display_name"], is_admin)
+    token = _create_token(
+        user["id"],
+        user["username"],
+        user["display_name"],
+        is_admin,
+        int(user.get("auth_version", 1)),
+    )
 
     # 审计: 登录成功
     log_action(

@@ -30,6 +30,7 @@ from backend.auth import get_current_user, JWT_SECRET, JWT_ALGORITHM
 from backend.database import db
 from backend.models import UserInfo
 from backend.audit import log_action
+from backend.request_utils import get_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -315,7 +316,7 @@ def download_file(
         log_action(
             user_id=user_id, username=username or f"user_{user_id}",
             action="file_download", target_name=path,
-            ip_address=request.client.host if request.client else "unknown",
+            ip_address=get_client_ip(request),
         )
     except Exception:
         pass
@@ -455,7 +456,7 @@ async def upload_chunk(
         except OSError:
             pass
         _invalidate_usage_cache(user.user_id)
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = get_client_ip(request)
         log_action(
             user_id=user.user_id, username=user.username,
             action="file_upload", target_name=meta["path"],
@@ -519,7 +520,7 @@ def delete_file(
         raise HTTPException(500, f"删除失败: {e}")
 
     _invalidate_usage_cache(user.user_id)
-    client_ip = request.client.host if request and request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         user_id=user.user_id, username=user.username,
         action="file_delete", target_name=path,
@@ -594,7 +595,7 @@ def move_file(
         raise HTTPException(500, f"移动失败: {e}")
 
     _invalidate_usage_cache(user.user_id)
-    client_ip = request.client.host if request and request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         user_id=user.user_id, username=user.username,
         action="file_move", target_name=source_path,

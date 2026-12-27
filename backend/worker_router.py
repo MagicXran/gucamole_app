@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.database import db
+from backend.request_utils import get_client_ip
 from backend.worker_repository import MySQLWorkerRepository
 from backend.worker_service import (
     WorkerHeartbeatRequest,
@@ -38,7 +39,7 @@ def _require_worker_token(
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 
 def _translate_service_error(exc: WorkerServiceError) -> HTTPException:

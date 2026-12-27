@@ -9,6 +9,7 @@ from backend.audit import log_action
 from backend.app_attachment_service import AppAttachmentService
 from backend.database import db
 from backend.monitor import invalidate_user_session_if_safe
+from backend.request_utils import get_client_ip
 from backend.models import (
     PoolAttachmentResponse,
     PoolAttachmentUpdateRequest,
@@ -37,7 +38,7 @@ def create_pool(
 ):
     payload = req.model_dump()
     pool = pool_service.create_pool(payload)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_create_pool",
         "pool", pool["id"], pool["name"], ip_address=client_ip,
@@ -57,7 +58,7 @@ def update_pool(
         pool = pool_service.update_pool(pool_id=pool_id, payload=payload)
     except ValueError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_update_pool",
         "pool", pool_id, pool["name"], ip_address=client_ip,
@@ -83,7 +84,7 @@ def replace_pool_attachments(
 ):
     payload = req.model_dump()
     result = attachment_service.replace_pool_attachments(pool_id=pool_id, payload=payload)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id,
         admin.username,
@@ -112,7 +113,7 @@ def cancel_queue(
         result = pool_service.cancel_queue_admin(queue_id=queue_id)
     except ValueError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_cancel_queue",
         "queue", queue_id, f"queue_{queue_id}", ip_address=client_ip,
@@ -132,7 +133,7 @@ def reclaim_session(
         result = pool_service.reclaim_session(session_id=session_id)
     except ValueError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     log_action(
         admin.user_id, admin.username, "admin_reclaim_session",
         "session", None, session_id, ip_address=client_ip,

@@ -86,6 +86,30 @@ def load_config() -> dict:
         launch_policy["same_user_same_app_limit"] = max(0, int(raw_same_user_same_app_limit or 0))
     except (TypeError, ValueError):
         launch_policy["same_user_same_app_limit"] = 0
+
+    api_cfg = config.setdefault("api", {})
+    raw_trust_proxy = os.environ.get(
+        "PORTAL_TRUST_PROXY_HEADERS",
+        str(api_cfg.get("trust_proxy_headers", False)),
+    )
+    api_cfg["trust_proxy_headers"] = str(raw_trust_proxy).strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    raw_allow_ips = os.environ.get("FORWARDED_ALLOW_IPS")
+    if raw_allow_ips is not None:
+        api_cfg["forwarded_allow_ips"] = [
+            item.strip() for item in raw_allow_ips.split(",") if item.strip()
+        ]
+    else:
+        allow_cfg = api_cfg.get("forwarded_allow_ips", ["127.0.0.1", "::1"])
+        if isinstance(allow_cfg, str):
+            api_cfg["forwarded_allow_ips"] = [
+                item.strip() for item in allow_cfg.split(",") if item.strip()
+            ]
+        else:
+            api_cfg["forwarded_allow_ips"] = [
+                str(item).strip() for item in allow_cfg if str(item).strip()
+            ]
     return config
 
 

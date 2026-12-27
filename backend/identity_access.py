@@ -98,7 +98,7 @@ def _decode_local_token(token: str) -> dict[str, Any] | None:
     user = db.execute_query(
         """
         /* identity:get_current_user */
-        SELECT id, username, display_name, is_admin, is_active
+        SELECT id, username, display_name, is_admin, is_active, auth_version
         FROM portal_user
         WHERE id = %(user_id)s
         LIMIT 1
@@ -107,6 +107,8 @@ def _decode_local_token(token: str) -> dict[str, Any] | None:
         fetch_one=True,
     )
     if not user or int(user.get("is_active") or 0) != 1:
+        return None
+    if int(payload.get("auth_version", 0)) != int(user.get("auth_version", 0)):
         return None
 
     username = str(user["username"])

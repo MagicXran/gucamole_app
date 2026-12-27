@@ -187,3 +187,59 @@ def test_guacamole_service_reuses_http_client(monkeypatch):
         assert c1.is_closed
 
     asyncio.run(run())
+
+
+def test_identity_bootstrap_rejects_stale_auth_version(monkeypatch):
+    import jwt
+
+    fake_db_mod = types.ModuleType("backend.database")
+    state = {
+        "user": {
+            "id": 9,
+            "username": "bob",
+            "display_name": "Bob",
+            "is_admin": 1,
+            "is_active": 1,
+            "auth_version": 1,
+        }
+    }
+
+    class FakeDB:
+        def execute_query(self, query, params=None, fetch_one=False):
+            return dict(state["user"])
+
+    fake_db_mod.db = FakeDB()
+    fake_db_mod.CONFIG = {
+        "auth": {
+            "mode": "local",
+            "jwt_secret": "test-secret-key-for-bootstrap-32b",
+            "token_expire_minutes": 60,
+        },
+        "api": {"trust_proxy_headers": False, "forwarded_allow_ips": []},
+    }
+    monkeypatch.setitem(sys.modules, "backend.database", fake_db_mod)
+    sys.modules.pop("backend.auth", None)
+    sys.modules.pop("backend.identity_access", None)
+    id_mod = importlib.import_module("backend.identity_access")
+
+    # Legacy token without auth_version claim -> must be treated as unauthenticated
+    legacy_token = jwt.encode(
+        {"user_id": 9, "username": "bob", "is_admin": True},
+        fake_db_mod.CONFIG["auth"]["jwt_secret"],
+        algorithm="HS256",
+    )
+    req_legacy = _make_request("127.0.0.1", {"authorization": f"Bearer {legacy_token}"})
+    assert id_mod.resolve_session_context(req_legacy)["authenticated"] is False
+
+    # Matching auth_version -> authenticated
+    fresh_token = jwt.encode(
+        {"user_id": 9, "username": "bob", "is_admin": True, "auth_version": 1},
+        fake_db_mod.CONFIG["auth"]["jwt_secret"],
+        algorithm="HS256",
+    )
+    req_fresh = _make_request("127.0.0.1", {"authorization": f"Bearer {fresh_token}"})
+    assert id_mod.resolve_session_context(req_fresh)["authenticated"] is True
+
+    # Bumped auth_version -> rejected
+    state["user"]["auth_version"] = 2
+    assert id_mod.resolve_session_context(req_fresh)["authenticated"] is False

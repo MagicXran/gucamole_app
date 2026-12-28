@@ -317,9 +317,10 @@ def test_reclaim_idle_sessions_handles_orphan_rows_with_null_pool_id():
     assert db.fallback_idle_timeout_seconds == ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS
 
 
-def test_default_orphan_timeouts_follow_monitor_session_timeout_config():
+def test_default_orphan_timeouts_follow_distinct_monitor_configs():
     assert ResourcePoolService.DEFAULT_STALE_TIMEOUT_SECONDS == monitor.SESSION_TIMEOUT_SECONDS
-    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS == monitor.SESSION_TIMEOUT_SECONDS
+    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS == 3600
+    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS > monitor.SESSION_TIMEOUT_SECONDS
 
 
 def test_prepare_launch_allows_second_session_in_same_pool_when_capacity_remains(monkeypatch):

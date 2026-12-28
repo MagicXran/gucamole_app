@@ -30,7 +30,7 @@ class ResourcePoolService:
     LIVE_QUEUE_STATES = ("queued", "ready", "launching")
     OCCUPIED_SESSION_STATUSES = ("active", "reclaim_pending")
     DEFAULT_STALE_TIMEOUT_SECONDS = int(_monitor_cfg.get("session_timeout_seconds", 120))
-    DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS = int(_monitor_cfg.get("session_timeout_seconds", 120))
+    DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS = max(0, int(_monitor_cfg.get("orphan_idle_timeout_seconds", 3600)))
     DEFAULT_RUNTIME_FAILURE_COOLDOWN_SECONDS = int(_monitor_cfg.get("runtime_failure_cooldown_seconds", 300))
     DEFAULT_RUNTIME_MAX_COOLDOWN_SECONDS = int(_monitor_cfg.get("runtime_failure_max_cooldown_seconds", 1800))
     DEFAULT_RUNTIME_PROBE_TIMEOUT_SECONDS = float(_monitor_cfg.get("runtime_probe_timeout_seconds", 1.5))
@@ -1365,6 +1365,7 @@ class ResourcePoolService:
         return reclaimed
 
     def reclaim_idle_sessions(self) -> list[dict[str, Any]]:
+        orphan_idle_timeout = int(self.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS)
         rows = self._db.execute_query(
             """
             /* rps:list_idle_sessions */
@@ -1376,6 +1377,7 @@ class ResourcePoolService:
               AND (
                     (
                         s.pool_id IS NULL
+                        AND %(fallback_idle_timeout_seconds)s > 0
                         AND TIMESTAMPDIFF(SECOND, s.last_activity_at, %(now_ts)s) > %(fallback_idle_timeout_seconds)s
                     )
                     OR (
@@ -1388,7 +1390,7 @@ class ResourcePoolService:
             """,
             {
                 "now_ts": self._now(),
-                "fallback_idle_timeout_seconds": self.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS,
+                "fallback_idle_timeout_seconds": orphan_idle_timeout,
             },
         )
         reclaimed: list[dict[str, Any]] = []

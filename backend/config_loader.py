@@ -48,7 +48,7 @@ def load_config() -> dict:
     )
     drive_cfg = config.setdefault("guacamole", {}).setdefault("drive", {})
     drive_cfg["name"] = os.environ.get(
-        "GUACAMOLE_DRIVE_NAME", drive_cfg.get("name", "用户空间")
+        "GUACAMOLE_DRIVE_NAME", drive_cfg.get("name", "UserSpace")
     )
     drive_cfg["base_path"] = os.environ.get(
         "GUACAMOLE_DRIVE_BASE_PATH", drive_cfg.get("base_path", "/drive")
@@ -77,6 +77,15 @@ def load_config() -> dict:
         "PORTAL_OBJECT_STORAGE_SECURE",
         str(storage_cfg.get("secure", False)),
     ).lower() in {"1", "true", "yes", "on"}
+    monitor_cfg = config.setdefault("monitor", {})
+    raw_orphan_idle_timeout = os.environ.get(
+        "PORTAL_ORPHAN_IDLE_TIMEOUT_SECONDS",
+        monitor_cfg.get("orphan_idle_timeout_seconds", 3600),
+    )
+    try:
+        monitor_cfg["orphan_idle_timeout_seconds"] = max(0, int(raw_orphan_idle_timeout))
+    except (TypeError, ValueError):
+        monitor_cfg["orphan_idle_timeout_seconds"] = 3600
     launch_policy = config.setdefault("launch_policy", {})
     raw_same_user_same_app_limit = os.environ.get(
         "PORTAL_LAUNCH_SAME_USER_SAME_APP_LIMIT",

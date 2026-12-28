@@ -95,11 +95,11 @@
         <h3>RemoteApp 启动</h3>
         <div class="admin-app-dialog__grid">
           <label><span>RemoteApp</span><input v-model="form.remote_app" placeholder="如 ||notepad" data-testid="admin-app-remote-app"></label>
-          <label><span>工作目录</span><input v-model="form.remote_app_dir" placeholder="留空则自动使用当前用户的用户空间" data-testid="admin-app-remote-dir"></label>
+          <label><span>工作目录</span><input v-model="form.remote_app_dir" placeholder="留空使用应用默认目录，推荐填写本地英文目录如 C:\Users\Public\Documents" data-testid="admin-app-remote-dir"></label>
           <label class="admin-app-dialog__wide"><span>命令参数</span><input v-model="form.remote_app_args" data-testid="admin-app-remote-args"></label>
         </div>
         <p class="admin-app-dialog__hint">
-          工作目录留空时，启动阶段自动定位到当前用户的用户空间；每个 Portal 用户仍映射到独立的底层目录。显式填写时保留应用专用目录。一般限制会强制关闭剪贴板、浏览器传输、打印和麦克风。
+          不再把共享目录 <code>\\tsclient\UserSpace</code> 强制作为进程工作目录，避免 Fluent 等拒绝 UNC 路径或污染用户空间。用户上传/下载文件仍通过隔离共享盘 <code>UserSpace</code> 交换。一般限制会强制关闭剪贴板、浏览器传输、打印和麦克风。
         </p>
       </section>
 

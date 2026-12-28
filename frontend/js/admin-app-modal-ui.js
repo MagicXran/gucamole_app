@@ -314,7 +314,7 @@
             '</div>' +
             formGroup('RemoteApp', 'app-remote-app', app ? (app.remote_app || '') : '', 'text', false, '如 ||notepad') +
             '<div class="form-row">' +
-            formGroup('工作目录', 'app-remote-dir', app ? (app.remote_app_dir || '') : '', 'text', false, '留空=当前用户的用户空间') +
+            formGroup('工作目录', 'app-remote-dir', app ? (app.remote_app_dir || '') : '', 'text', false, '留空=应用默认目录；推荐本地英文目录如 C:\\Users\\Public\\Documents') +
             formGroup('命令参数', 'app-remote-args', app ? (app.remote_app_args || '') : '') +
             '</div>' +
             '<div class="form-row">' +

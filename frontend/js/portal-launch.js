@@ -86,11 +86,12 @@ function _renderGuacWindow(win, appName, data) {
         '  var _hbUrl=\"/api/monitor/heartbeat\";' +
         '  var _activityUrl=\"/api/monitor/activity\";' +
         '  var _endUrl=\"/api/monitor/session-end\";' +
-        '  var _defaultReclaimMessage=\"该会话已被系统回收，窗口将关闭\";' +
+        '  var _defaultReclaimMessage=\"该会话已被系统回收，请返回门户重新启动\";' +
         '  var _control=null;' +
         '  var _hbTimer=0;' +
         '  var _activityTimer=0;' +
         '  var _activityHandler=null;' +
+        '  var _lastActivitySentAt=0;' +
         '  var _notifySessionEnd=function(){' +
         '    try{navigator.sendBeacon(_endUrl,new Blob([JSON.stringify({session_id:_sid})],{type:\"application/json\"}))}catch(e){}' +
         '  };' +
@@ -98,14 +99,18 @@ function _renderGuacWindow(win, appName, data) {
         '    if(window.__portalReclaimClosing){return;}' +
         '    window.__portalReclaimClosing=true;' +
         '    var _text=(typeof message===\"string\"&&message)?message:_defaultReclaimMessage;' +
+        '    _stopReporting();' +
         '    _notifySessionEnd();' +
         '    try{' +
-        '      var _notice=document.createElement(\"div\");' +
-        '      _notice.setAttribute(\"style\",\"position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:10px 14px;background:#b91c1c;color:#fff;font:14px/1.4 -apple-system,BlinkMacSystemFont,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;text-align:center\");' +
-        '      _notice.textContent=_text;' +
-        '      document.body.appendChild(_notice);' +
+        '      var _mask=document.createElement(\"div\");' +
+        '      _mask.setAttribute(\"style\",\"position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.88);font:15px/1.6 -apple-system,BlinkMacSystemFont,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:#fff;padding:24px\");' +
+        '      var _box=document.createElement(\"div\");' +
+        '      _box.setAttribute(\"style\",\"max-width:460px;width:100%;padding:28px;border-radius:16px;background:#1e293b;border:1px solid rgba(255,255,255,.14);text-align:center\");' +
+        '      var _title=document.createElement(\"div\");_title.setAttribute(\"style\",\"font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5\");_title.textContent=\"会话已断开\";' +
+        '      var _desc=document.createElement(\"div\");_desc.setAttribute(\"style\",\"color:#e2e8f0;margin-bottom:18px\");_desc.textContent=_text;' +
+        '      var _btn=document.createElement(\"button\");_btn.type=\"button\";_btn.textContent=\"关闭标签页\";_btn.setAttribute(\"style\",\"padding:9px 20px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer\");_btn.addEventListener(\"click\",function(){window.close();});' +
+        '      _box.appendChild(_title);_box.appendChild(_desc);_box.appendChild(_btn);_mask.appendChild(_box);document.body.appendChild(_mask);' +
         '    }catch(e){}' +
-        '    setTimeout(function(){window.close();},1500);' +
         '  };' +
         '  var _createFallbackControl=function(){' +
         '    var _stopped=false;' +
@@ -147,10 +152,25 @@ function _renderGuacWindow(win, appName, data) {
         '      })' +
         '      .catch(function(err){if(_control){_control.processNetworkError(err);}});' +
         '  };' +
+        '  var _bindIframeActivity=function(){' +
+        '    try{' +
+        '      var _doc=f.contentDocument;' +
+        '      if(!_doc||_doc.__portalActivityBound){return;}' +
+        '      _doc.__portalActivityBound=true;' +
+        '      var _onAct=function(){if(_activityHandler){_activityHandler(false);}};' +
+        '      _doc.addEventListener(\"mousedown\",_onAct,true);' +
+        '      _doc.addEventListener(\"keydown\",_onAct,true);' +
+        '      _doc.addEventListener(\"wheel\",_onAct,{capture:true,passive:true});' +
+        '      _doc.addEventListener(\"touchstart\",_onAct,{capture:true,passive:true});' +
+        '      _doc.addEventListener(\"mousemove\",_onAct,{capture:true,passive:true});' +
+        '    }catch(e){}' +
+        '  };' +
         '  var _startReporting=function(){' +
         '    _hbTimer=setInterval(function(){_postMonitor(_hbUrl);},30000);' +
-        '    _activityHandler=function(){_postMonitor(_activityUrl);};' +
-        '    _activityTimer=setInterval(function(){if(_control&&_control.shouldReport()&&document.activeElement===f&&document.hasFocus()){_activityHandler();}},15000);' +
+        '    _activityHandler=function(force){var _now=Date.now();if(force!==true&&_now-_lastActivitySentAt<10000){return;}_lastActivitySentAt=_now;_postMonitor(_activityUrl);};' +
+        '    f.addEventListener(\"load\",function(){_bindIframeActivity();_activityHandler(true);});' +
+        '    _bindIframeActivity();' +
+        '    _activityTimer=setInterval(function(){_bindIframeActivity();if(_control&&_control.shouldReport()&&document.hasFocus()){_activityHandler(true);}},15000);' +
         '    window.addEventListener(\"focus\",_activityHandler);' +
         '    document.addEventListener(\"click\",_activityHandler,true);' +
         '    document.addEventListener(\"keydown\",_activityHandler,true);' +

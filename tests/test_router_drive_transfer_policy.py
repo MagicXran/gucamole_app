@@ -70,7 +70,7 @@ def _load_router_module(
             "client_name": "Workspace",
             "drive": {
                 "enabled": True,
-                "name": "用户空间",
+                "name": "UserSpace",
                 "base_path": "/drive",
                 "create_path": True,
                 "disable_download": global_disable_download,
@@ -173,7 +173,7 @@ def test_restricted_remoteapp_forces_strict_channels():
     assert "enable-audio-input" not in params
 
 
-def test_remoteapp_uses_ascii_client_and_chinese_drive_for_default_directory():
+def test_remoteapp_uses_ascii_client_and_userspace_drive_without_forcing_unc_cwd():
     router_module = _load_router_module(
         0,
         0,
@@ -187,17 +187,18 @@ def test_remoteapp_uses_ascii_client_and_chinese_drive_for_default_directory():
     params = router_module._build_all_connections(7)["app_1"]["parameters"]
 
     assert params["client-name"] == "Workspace"
-    assert params["drive-name"] == "用户空间"
+    assert params["drive-name"] == "UserSpace"
     assert params["drive-path"] == "/drive/portal_u7"
-    assert params["remote-app-dir"] == r"\\tsclient\用户空间"
+    assert "remote-app-dir" not in params
 
 
 def test_rdp_drive_name_falls_back_to_ascii_for_unicode_or_unsafe_labels():
     router_module = _load_router_module(0, 0)
 
-    assert router_module._build_rdp_drive_name("资料空间") == "用户空间"
+    assert router_module._build_rdp_drive_name("资料空间") == "UserSpace"
+    assert router_module._build_rdp_drive_name("用户空间") == "UserSpace"
     assert router_module._build_rdp_drive_name(" User Files & Data ") == "User_Files_Data"
-    assert router_module._build_rdp_drive_name("***") == "用户空间"
+    assert router_module._build_rdp_drive_name("***") == "UserSpace"
 
 
 def test_rdp_client_name_is_ascii_and_limited_to_31_characters():
@@ -216,6 +217,7 @@ def test_rdp_client_name_is_ascii_and_limited_to_31_characters():
         r"\\tsclient\用户数据目录",
         r"\\tsclient\UserFiles",
         r"\\tsclient\用户空间",
+        r"\\tsclient\UserSpace",
     ],
 )
 def test_remoteapp_normalizes_automatic_legacy_directories(legacy_directory):
@@ -230,7 +232,7 @@ def test_remoteapp_normalizes_automatic_legacy_directories(legacy_directory):
     )
 
     params = router_module._build_all_connections(7)["app_1"]["parameters"]
-    assert params["remote-app-dir"] == r"\\tsclient\用户空间"
+    assert "remote-app-dir" not in params
 
 
 def test_remoteapp_preserves_explicit_application_directory():
@@ -263,7 +265,7 @@ def test_freecad_launcher_alias_keeps_per_user_drive_contract():
     params = router_module._build_all_connections(7)["app_1"]["parameters"]
 
     assert params["remote-app"] == "||portal-freecad"
-    assert params["remote-app-dir"] == r"\\tsclient\用户空间"
+    assert "remote-app-dir" not in params
     assert "remote-app-args" not in params
     assert params["drive-path"] == "/drive/portal_u7"
 
@@ -303,7 +305,7 @@ def test_restricted_vscode_expands_user_paths_and_uses_profile_channels():
     assert "{user_id}" not in params["remote-app-args"]
     assert r"C:\PortalProfiles\7" in params["remote-app-args"]
     assert r"C:\PortalExtensions\7" in params["remote-app-args"]
-    assert r"\\tsclient\用户空间" in params["remote-app-args"]
+    assert r"\\tsclient\UserSpace" in params["remote-app-args"]
     assert "disable-copy" not in params
     assert "disable-paste" not in params
     assert "disable-download" not in params

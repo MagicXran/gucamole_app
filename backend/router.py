@@ -38,11 +38,13 @@ _AUTO_REMOTE_APP_DIRS = {
     r"\\tsclient\用户数据目录",
     r"\\tsclient\UserFiles",
     r"\\tsclient\用户空间",
+    r"\\tsclient\UserSpace",
 }
 _CLIENT_NAME_MAX_LENGTH = 31
 _DRIVE_NAME_MAX_LENGTH = 64
 _DEFAULT_CLIENT_NAME = "Workspace"
-_USER_SPACE_LABEL = "用户空间"
+_USER_SPACE_LABEL = "UserSpace"
+_LEGACY_USER_SPACE_LABEL = "用户空间"
 
 router = APIRouter(
     prefix=CONFIG["api"]["prefix"],
@@ -92,7 +94,7 @@ def _build_compatible_rdp_label(
 def _build_rdp_client_name(client_label: object = _DEFAULT_CLIENT_NAME) -> str:
     """生成稳定 ASCII RDP 客户端名，避免 Windows 组合标题乱码。"""
     candidate = str(client_label or "").strip()
-    if not candidate or candidate == _USER_SPACE_LABEL:
+    if not candidate or candidate in {_USER_SPACE_LABEL, _LEGACY_USER_SPACE_LABEL}:
         return _DEFAULT_CLIENT_NAME
     return _build_compatible_rdp_label(
         candidate,
@@ -102,12 +104,12 @@ def _build_rdp_client_name(client_label: object = _DEFAULT_CLIENT_NAME) -> str:
 
 
 def _build_rdp_drive_name(drive_label: object = _USER_SPACE_LABEL) -> str:
-    """生成用户可见 RDPDR 共享名；中文仅允许固定的兼容标签。"""
-    if str(drive_label or "").strip() == _USER_SPACE_LABEL:
-        if len(_USER_SPACE_LABEL.encode("utf-8")) <= _DRIVE_NAME_MAX_LENGTH:
-            return _USER_SPACE_LABEL
+    """生成纯 ASCII RDPDR 共享名，避免 CAE/ANSI 软件中文路径乱码。"""
+    candidate = str(drive_label or "").strip()
+    if candidate == _LEGACY_USER_SPACE_LABEL:
+        return _USER_SPACE_LABEL
     return _build_compatible_rdp_label(
-        drive_label,
+        candidate,
         fallback=_USER_SPACE_LABEL,
         max_length=_DRIVE_NAME_MAX_LENGTH,
     )
@@ -184,10 +186,10 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
             remote_app_args = str(app.get("remote_app_args") or "")
             if security_mode in {"restricted_remoteapp", "restricted_vscode"} and not remote_app:
                 raise VscodePolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
-            if remote_app and drive_enabled and (
-                not remote_app_dir or remote_app_dir in _AUTO_REMOTE_APP_DIRS
-            ):
-                remote_app_dir = f"\\\\tsclient\\{drive_name}"
+            if remote_app and remote_app_dir in _AUTO_REMOTE_APP_DIRS:
+                # 不再将 RDPDR 共享盘设为进程工作目录，避免 Fluent 等拒绝 UNC/中文 CWD
+                # 及 AutoCAD/Fluent 向共享目录探测 DLL 或写入 .sv$ 自动保存文件。
+                remote_app_dir = ""
 
             app_disable_download = _resolve_transfer_policy(app.get("disable_download"), drive_disable_download)
             app_disable_upload = _resolve_transfer_policy(app.get("disable_upload"), drive_disable_upload)

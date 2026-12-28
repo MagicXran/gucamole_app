@@ -112,7 +112,7 @@ describe('AdminAppsView', () => {
     await flushPromises()
 
     expect((wrapper.get('[data-testid="admin-app-kind"]').element as HTMLSelectElement).value).toBe('commercial_software')
-    expect(wrapper.text()).toContain('当前用户的用户空间')
+    expect(wrapper.text()).toContain('UserSpace')
     expect(wrapper.text()).not.toContain('GuacDrive')
 
     await wrapper.get('[data-testid="admin-app-kind"]').setValue('simulation_app')
@@ -461,7 +461,7 @@ describe('AdminAppsView', () => {
 
     const remoteDirInput = wrapper.get('[data-testid="admin-app-remote-dir"]')
     expect((remoteDirInput.element as HTMLInputElement).value).toBe('')
-    expect(remoteDirInput.attributes('placeholder')).toContain('当前用户')
+    expect(remoteDirInput.attributes('placeholder')).toContain('应用默认目录')
   })
 
   it('rejects an inactive or invalid VSCode control profile before API submit', async () => {

@@ -144,14 +144,18 @@ def test_config_loader_proxy_env_overrides(monkeypatch):
 
     monkeypatch.setenv("PORTAL_TRUST_PROXY_HEADERS", "true")
     monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1, 172.16.0.0/12")
+    monkeypatch.setenv("PORTAL_ORPHAN_IDLE_TIMEOUT_SECONDS", "0")
     cfg = load_config()
     assert cfg["api"]["trust_proxy_headers"] is True
     assert cfg["api"]["forwarded_allow_ips"] == ["127.0.0.1", "172.16.0.0/12"]
+    assert cfg["monitor"]["orphan_idle_timeout_seconds"] == 0
 
 
 def test_guacamole_service_reuses_http_client(monkeypatch):
     import asyncio
     import httpx
+
+    sys.modules.pop("backend.guacamole_service", None)
     from backend.guacamole_service import GuacamoleService
 
     created = []

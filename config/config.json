@@ -28,7 +28,7 @@
     "client_name": "Workspace",
     "drive": {
       "enabled": true,
-      "name": "用户空间",
+      "name": "UserSpace",
       "base_path": "/drive",
       "results_root": "Output",
       "create_path": true,
@@ -43,6 +43,7 @@
   "monitor": {
     "heartbeat_interval_seconds": 30,
     "session_timeout_seconds": 120,
+    "orphan_idle_timeout_seconds": 3600,
     "cleanup_interval_seconds": 60
   },
   "launch_policy": {

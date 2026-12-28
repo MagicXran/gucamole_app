@@ -151,7 +151,7 @@ test('legacy portal and admin help hide internal RDP filesystem names', () => {
   assert.match(portalHtml, /用户空间/);
   assert.doesNotMatch(portalHtml, /个人文件空间|我的空间/);
   assert.doesNotMatch(appModalSource, /GuacDrive|Guacamole RDP/);
-  assert.match(appModalSource, /当前用户的用户空间/);
+  assert.match(appModalSource, /UserSpace|应用默认目录/);
 });
 
 test('buildTriStatePolicyOptions returns selected tri-state option', () => {

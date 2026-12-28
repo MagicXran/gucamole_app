@@ -143,7 +143,7 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
     redirectUrl,
     sessionId,
     token,
-    defaultReclaimMessage: '该会话已被系统回收，窗口将关闭',
+    defaultReclaimMessage: '该会话已被系统回收，请返回门户重新启动',
   })
 
   popup.document.open()
@@ -156,23 +156,27 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       `const cfg=${configJson};` +
       'const frame=document.getElementById("guac-frame");' +
       'const focusGuacamoleFrame=function(){try{frame.focus();if(frame.contentWindow){frame.contentWindow.focus();}}catch(e){}};' +
-      'frame.addEventListener("load",focusGuacamoleFrame);' +
-      'window.setTimeout(focusGuacamoleFrame,0);' +
-      'window.setTimeout(focusGuacamoleFrame,300);' +
-      'window.setTimeout(focusGuacamoleFrame,1000);' +
       'const notifySessionEnd=function(){try{navigator.sendBeacon("/api/monitor/session-end",new Blob([JSON.stringify({session_id:cfg.sessionId})],{type:"application/json"}))}catch(e){}};' +
-      'const closePopupWithNotice=function(message){if(window.__portalClosing){return;}window.__portalClosing=true;try{const notice=document.createElement("div");notice.setAttribute("style","position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:10px 14px;background:#b91c1c;color:#fff;font:14px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei,sans-serif;text-align:center");notice.textContent=message||cfg.defaultReclaimMessage;document.body.appendChild(notice);}catch(e){}notifySessionEnd();setTimeout(function(){window.close();},1500);};' +
+      'const stopTimers=function(){window.clearInterval(window.__portalHeartbeatTimer||0);window.clearInterval(window.__portalActivityTimer||0);window.__portalHeartbeatTimer=0;window.__portalActivityTimer=0;};' +
+      'const closePopupWithNotice=function(message){if(window.__portalClosing){return;}window.__portalClosing=true;stopTimers();notifySessionEnd();try{const mask=document.createElement("div");mask.setAttribute("style","position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.88);font:15px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei,sans-serif;color:#fff;padding:24px");const box=document.createElement("div");box.setAttribute("style","max-width:460px;width:100%;padding:28px;border-radius:16px;background:#1e293b;border:1px solid rgba(255,255,255,.14);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)");const title=document.createElement("div");title.setAttribute("style","font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5");title.textContent="会话已断开";const desc=document.createElement("div");desc.setAttribute("style","color:#e2e8f0;margin-bottom:18px");desc.textContent=message||cfg.defaultReclaimMessage;const btn=document.createElement("button");btn.type="button";btn.textContent="关闭标签页";btn.setAttribute("style","padding:9px 20px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer");btn.addEventListener("click",function(){window.close();});box.appendChild(title);box.appendChild(desc);box.appendChild(btn);mask.appendChild(box);document.body.appendChild(mask);}catch(e){}};' +
       'const fallbackControl={shouldReport:function(){return !window.__portalClosing;},processNetworkError:function(){return {reclaimed:false,message:""};},processResponse:function(status,payload){if(status===409&&payload&&(payload.code==="session_reclaimed"||payload.code==="session_idle_reclaimed")){closePopupWithNotice(typeof payload.detail==="string"&&payload.detail?payload.detail:cfg.defaultReclaimMessage);return {reclaimed:true,message:cfg.defaultReclaimMessage};}return {reclaimed:false,message:""};}};' +
       'let control=fallbackControl;' +
-      'const postMonitor=function(url){if(!control.shouldReport()){return;}fetch(url,{method:"POST",headers:{"Authorization":"Bearer "+cfg.token,"Content-Type":"application/json"},body:JSON.stringify({session_id:cfg.sessionId})}).then(function(resp){if(!control.shouldReport()||resp.ok){return;}return resp.json().catch(function(){return null;}).then(function(payload){const decision=control.processResponse(resp.status,payload);if(decision&&decision.reclaimed){window.clearInterval(window.__portalHeartbeatTimer||0);window.clearInterval(window.__portalActivityTimer||0);}});}).catch(function(){control.processNetworkError();});};' +
+      'let lastActivitySentAt=0;' +
+      'const postMonitor=function(url){if(!control.shouldReport()){return;}fetch(url,{method:"POST",headers:{"Authorization":"Bearer "+cfg.token,"Content-Type":"application/json"},body:JSON.stringify({session_id:cfg.sessionId})}).then(function(resp){if(!control.shouldReport()||resp.ok){return;}return resp.json().catch(function(){return null;}).then(function(payload){const decision=control.processResponse(resp.status,payload);if(decision&&decision.reclaimed){stopTimers();}});}).catch(function(){control.processNetworkError();});};' +
+      'const activity=function(force){const now=Date.now();if(!force&&now-lastActivitySentAt<10000){return;}lastActivitySentAt=now;postMonitor("/api/monitor/activity");};' +
+      'const bindIframeActivity=function(){try{const doc=frame.contentDocument;if(!doc||doc.__portalActivityBound){return;}doc.__portalActivityBound=true;const onAct=function(){activity(false);};doc.addEventListener("mousedown",onAct,true);doc.addEventListener("keydown",onAct,true);doc.addEventListener("wheel",onAct,{capture:true,passive:true});doc.addEventListener("touchstart",onAct,{capture:true,passive:true});doc.addEventListener("mousemove",onAct,{capture:true,passive:true});}catch(e){}};' +
+      'frame.addEventListener("load",focusGuacamoleFrame);' +
+      'frame.addEventListener("load",function(){bindIframeActivity();activity(true);});' +
+      'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();},0);' +
+      'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();},300);' +
+      'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();},1000);' +
       'window.__portalHeartbeatTimer=window.setInterval(function(){postMonitor("/api/monitor/heartbeat");},30000);' +
-      'const activity=function(){postMonitor("/api/monitor/activity");};' +
-      'window.__portalActivityTimer=window.setInterval(function(){if(document.hasFocus()){activity();}},15000);' +
-      'window.addEventListener("focus",activity);' +
+      'window.__portalActivityTimer=window.setInterval(function(){bindIframeActivity();if(document.hasFocus()){activity(true);}},15000);' +
+      'window.addEventListener("focus",function(){activity(false);});' +
       'window.addEventListener("focus",focusGuacamoleFrame);' +
-      'document.addEventListener("click",activity,true);' +
+      'document.addEventListener("click",function(){activity(false);},true);' +
       'document.addEventListener("click",focusGuacamoleFrame,true);' +
-      'document.addEventListener("keydown",activity,true);' +
+      'document.addEventListener("keydown",function(){activity(false);},true);' +
       'import("/js/portal-session-control.js").then(function(mod){control=mod.createPortalSessionControl({onReclaimed:closePopupWithNotice});}).catch(function(){});' +
       'window.addEventListener("beforeunload",function(){if(control.shouldReport()){notifySessionEnd();}});' +
       '</script></body></html>',

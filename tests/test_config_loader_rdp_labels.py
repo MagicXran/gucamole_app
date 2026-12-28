@@ -2,14 +2,14 @@ from backend.config_loader import load_config
 from backend.router import _build_rdp_client_name, _build_rdp_drive_name
 
 
-def test_rdp_label_defaults_use_ascii_client_and_chinese_drive(monkeypatch):
+def test_rdp_label_defaults_use_ascii_client_and_userspace_drive(monkeypatch):
     monkeypatch.delenv("GUACAMOLE_CLIENT_NAME", raising=False)
     monkeypatch.delenv("GUACAMOLE_DRIVE_NAME", raising=False)
 
     config = load_config()
 
     assert config["guacamole"]["client_name"] == "Workspace"
-    assert config["guacamole"]["drive"]["name"] == "用户空间"
+    assert config["guacamole"]["drive"]["name"] == "UserSpace"
 
 
 def test_rdp_label_environment_overrides(monkeypatch):
@@ -29,4 +29,4 @@ def test_rdp_label_environment_overrides_still_cross_router_sanitization(monkeyp
     config = load_config()
 
     assert _build_rdp_client_name(config["guacamole"]["client_name"]) == "Workspace"
-    assert _build_rdp_drive_name(config["guacamole"]["drive"]["name"]) == "用户空间"
+    assert _build_rdp_drive_name(config["guacamole"]["drive"]["name"]) == "UserSpace"

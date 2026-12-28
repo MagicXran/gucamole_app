@@ -52,6 +52,8 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('frame.addEventListener("load",focusGuacamoleFrame)')
     expect(html).toContain('window.addEventListener("focus",focusGuacamoleFrame)')
     expect(html).toContain('document.addEventListener("click",focusGuacamoleFrame,true)')
+    expect(html).toContain('bindIframePasteBridge')
+    expect(html).toContain('createClipboardStream("text/plain")')
   })
 
   it('surfaces server detail instead of generic 409 text', async () => {

@@ -235,7 +235,6 @@ def test_rdp_client_name_is_ascii_and_limited_to_31_characters():
         r"\\tsclient\用户数据目录",
         r"\\tsclient\UserFiles",
         r"\\tsclient\用户空间",
-        r"\\tsclient\UserSpace",
     ],
 )
 def test_remoteapp_normalizes_automatic_legacy_directories(legacy_directory):
@@ -251,6 +250,21 @@ def test_remoteapp_normalizes_automatic_legacy_directories(legacy_directory):
 
     params = router_module._build_all_connections(7)["app_1"]["parameters"]
     assert "remote-app-dir" not in params
+
+
+def test_remoteapp_preserves_explicit_userspace_directory():
+    router_module = _load_router_module(
+        0,
+        0,
+        row_overrides={
+            "security_mode": "restricted_remoteapp",
+            "remote_app": "||notepad",
+            "remote_app_dir": r"\\tsclient\UserSpace",
+        },
+    )
+
+    params = router_module._build_all_connections(7)["app_1"]["parameters"]
+    assert params["remote-app-dir"] == r"\\tsclient\UserSpace"
 
 
 def test_remoteapp_preserves_explicit_application_directory():

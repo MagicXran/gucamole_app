@@ -38,7 +38,6 @@ _AUTO_REMOTE_APP_DIRS = {
     r"\\tsclient\用户数据目录",
     r"\\tsclient\UserFiles",
     r"\\tsclient\用户空间",
-    r"\\tsclient\UserSpace",
 }
 _CLIENT_NAME_MAX_LENGTH = 31
 _DRIVE_NAME_MAX_LENGTH = 64
@@ -187,8 +186,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
             if security_mode in {"restricted_remoteapp", "restricted_vscode"} and not remote_app:
                 raise VscodePolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
             if remote_app and remote_app_dir in _AUTO_REMOTE_APP_DIRS:
-                # 不再将 RDPDR 共享盘设为进程工作目录，避免 Fluent 等拒绝 UNC/中文 CWD
-                # 及 AutoCAD/Fluent 向共享目录探测 DLL 或写入 .sv$ 自动保存文件。
+                # 仅清理历史中文/废弃自动目录，保留显式配置的纯英文 \\tsclient\UserSpace
                 remote_app_dir = ""
 
             app_disable_download = _resolve_transfer_policy(app.get("disable_download"), drive_disable_download)

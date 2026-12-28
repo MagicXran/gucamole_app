@@ -444,7 +444,7 @@ describe('AdminAppsView', () => {
     })
   })
 
-  it('leaves new RemoteApp working directory empty for runtime user expansion', async () => {
+  it('defaults new RemoteApp working directory to \\\\tsclient\\UserSpace', async () => {
     const { default: AdminAppFormDialog } = await import('@/modules/admin/components/AdminAppFormDialog.vue')
     const wrapper = mount(AdminAppFormDialog, {
       props: {
@@ -460,8 +460,8 @@ describe('AdminAppsView', () => {
     })
 
     const remoteDirInput = wrapper.get('[data-testid="admin-app-remote-dir"]')
-    expect((remoteDirInput.element as HTMLInputElement).value).toBe('')
-    expect(remoteDirInput.attributes('placeholder')).toContain('应用默认目录')
+    expect((remoteDirInput.element as HTMLInputElement).value).toBe('\\\\tsclient\\UserSpace')
+    expect(remoteDirInput.attributes('placeholder')).toContain('UserSpace')
   })
 
   it('rejects an inactive or invalid VSCode control profile before API submit', async () => {

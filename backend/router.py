@@ -201,8 +201,6 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
 
             if security_mode == "restricted_remoteapp":
                 remote_app_args = validate_restricted_arguments(remote_app_args)
-                disable_copy = True
-                disable_paste = True
                 app_disable_download = True
                 app_disable_upload = True
                 enable_audio_input = False

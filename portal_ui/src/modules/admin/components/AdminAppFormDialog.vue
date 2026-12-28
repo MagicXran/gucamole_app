@@ -99,7 +99,7 @@
           <label class="admin-app-dialog__wide"><span>命令参数</span><input v-model="form.remote_app_args" data-testid="admin-app-remote-args"></label>
         </div>
         <p class="admin-app-dialog__hint">
-          不再把共享目录 <code>\\tsclient\UserSpace</code> 强制作为进程工作目录，避免 Fluent 等拒绝 UNC 路径或污染用户空间。用户上传/下载文件仍通过隔离共享盘 <code>UserSpace</code> 交换。一般限制会强制关闭剪贴板、浏览器传输、打印和麦克风。
+          不再把共享目录 <code>\\tsclient\UserSpace</code> 强制作为进程工作目录，避免 Fluent 等拒绝 UNC 路径或污染用户空间。用户上传/下载文件仍通过隔离共享盘 <code>UserSpace</code> 交换。一般限制会强制关闭浏览器传输、打印和麦克风；剪贴板由下方开关单独控制。
         </p>
       </section>
 

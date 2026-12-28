@@ -147,7 +147,7 @@ def test_build_all_connections_enforces_per_app_disable_override():
     assert params["disable-upload"] == "true"
 
 
-def test_restricted_remoteapp_forces_strict_channels():
+def test_restricted_remoteapp_forces_strict_channels_and_respects_clipboard_flags():
     router_module = _load_router_module(
         0,
         0,
@@ -165,12 +165,30 @@ def test_restricted_remoteapp_forces_strict_channels():
 
     params = router_module._build_all_connections(7)["app_1"]["parameters"]
 
-    assert params["disable-copy"] == "true"
-    assert params["disable-paste"] == "true"
+    assert "disable-copy" not in params
+    assert "disable-paste" not in params
     assert params["disable-download"] == "true"
     assert params["disable-upload"] == "true"
     assert "enable-printing" not in params
     assert "enable-audio-input" not in params
+
+
+def test_restricted_remoteapp_honors_per_app_clipboard_disable_flags():
+    router_module = _load_router_module(
+        0,
+        0,
+        row_overrides={
+            "security_mode": "restricted_remoteapp",
+            "remote_app": "||notepad",
+            "disable_copy": 1,
+            "disable_paste": 1,
+        },
+    )
+
+    params = router_module._build_all_connections(7)["app_1"]["parameters"]
+
+    assert params["disable-copy"] == "true"
+    assert params["disable-paste"] == "true"
 
 
 def test_remoteapp_uses_ascii_client_and_userspace_drive_without_forcing_unc_cwd():

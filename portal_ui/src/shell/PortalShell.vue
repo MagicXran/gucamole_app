@@ -8,15 +8,30 @@
         <RouterView />
       </section>
     </main>
+    <OnboardingGuideModal />
   </div>
 </template>
 
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import { onMounted } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 
+import OnboardingGuideModal from './OnboardingGuideModal.vue'
 import PortalBreadcrumb from './PortalBreadcrumb.vue'
 import PortalSidebar from './PortalSidebar.vue'
 import PortalTopbar from './PortalTopbar.vue'
+import { useOnboardingGuide } from './useOnboardingGuide'
+import { useSessionStore } from '@/stores/session'
+
+const route = useRoute()
+const sessionStore = useSessionStore()
+const { maybeAutoOpen } = useOnboardingGuide()
+
+onMounted(() => {
+  if (sessionStore.authenticated) {
+    maybeAutoOpen(route.path)
+  }
+})
 </script>
 
 <style scoped>

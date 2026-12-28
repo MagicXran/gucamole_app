@@ -112,6 +112,8 @@ p {
 
 .app-card__status {
   align-self: start;
+  flex-shrink: 0;
+  white-space: nowrap;
   min-height: 30px;
   padding: 4px 12px;
   border-radius: 999px;

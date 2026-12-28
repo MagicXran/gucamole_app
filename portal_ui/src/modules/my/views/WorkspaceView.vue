@@ -13,7 +13,29 @@
     </header>
 
     <div class="workspace-view__path">
-      当前路径：<code>{{ workspace.currentPath || '根目录' }}</code>
+      <div class="workspace-view__path-main">
+        当前路径：<code>{{ workspace.currentPath || '根目录' }}</code>
+      </div>
+      <div class="workspace-view__remote-tip">
+        <span>远程软件内位置：<strong>此电脑 › {{ REMOTE_USER_SPACE_DISPLAY }}</strong></span>
+        <button
+          type="button"
+          class="workspace-tip-btn"
+          :class="{ 'workspace-tip-btn--done': copiedUnc }"
+          data-testid="workspace-copy-unc"
+          @click="handleCopyUnc"
+        >
+          {{ copiedUnc ? '已复制' : '复制路径' }}
+        </button>
+        <button
+          type="button"
+          class="workspace-tip-link"
+          data-testid="workspace-open-guide"
+          @click="openGuide(2)"
+        >
+          图解怎么找
+        </button>
+      </div>
     </div>
 
     <section
@@ -67,16 +89,39 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import FileBrowser from '@/modules/my/components/FileBrowser.vue'
 import { useWorkspaceStore } from '@/modules/my/stores/workspace'
 import type { MoveEntryPayload, WorkspaceFileItem, WorkspaceUploadTask } from '@/modules/my/types/files'
+import {
+  copyRemoteUserSpaceUnc,
+  REMOTE_USER_SPACE_DISPLAY,
+  useOnboardingGuide,
+} from '@/shell/useOnboardingGuide'
 
 const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
+const { openGuide } = useOnboardingGuide()
+const copiedUnc = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function handleCopyUnc() {
+  const ok = await copyRemoteUserSpaceUnc()
+  if (ok) {
+    copiedUnc.value = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      copiedUnc.value = false
+    }, 1800)
+  }
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
 
 const uploadSummary = computed(() => {
   const active = workspace.uploadTasks.filter((task) => task.status === 'preparing' || task.status === 'uploading').length
@@ -266,10 +311,53 @@ watch(
 }
 
 .workspace-view__path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
   padding: 12px 14px;
   border-radius: 16px;
   background: var(--portal-color-surface-soft);
   color: var(--portal-color-body);
+}
+
+.workspace-view__remote-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #1e3a8a;
+}
+
+.workspace-tip-btn {
+  padding: 4px 10px;
+  border: 1px solid rgba(0, 82, 255, 0.25);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--portal-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.workspace-tip-btn--done {
+  border-color: rgba(5, 177, 105, 0.4);
+  background: rgba(5, 177, 105, 0.12);
+  color: #047857;
+}
+
+.workspace-tip-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--portal-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .workspace-upload-panel {

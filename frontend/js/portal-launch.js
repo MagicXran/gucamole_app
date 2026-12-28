@@ -90,27 +90,39 @@ function _renderGuacWindow(win, appName, data) {
         '  var _control=null;' +
         '  var _hbTimer=0;' +
         '  var _activityTimer=0;' +
+        '  var _disconnectTimer=0;' +
+        '  var _sawGuacConnected=false;' +
         '  var _activityHandler=null;' +
         '  var _lastActivitySentAt=0;' +
         '  var _notifySessionEnd=function(){' +
         '    try{navigator.sendBeacon(_endUrl,new Blob([JSON.stringify({session_id:_sid})],{type:\"application/json\"}))}catch(e){}' +
         '  };' +
-        '  var _closePopupWithNotice=function(message){' +
-        '    if(window.__portalReclaimClosing){return;}' +
-        '    window.__portalReclaimClosing=true;' +
-        '    var _text=(typeof message===\"string\"&&message)?message:_defaultReclaimMessage;' +
-        '    _stopReporting();' +
-        '    _notifySessionEnd();' +
+        '  var _showClosedOverlay=function(heading,text){' +
         '    try{' +
         '      var _mask=document.createElement(\"div\");' +
         '      _mask.setAttribute(\"style\",\"position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.88);font:15px/1.6 -apple-system,BlinkMacSystemFont,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:#fff;padding:24px\");' +
         '      var _box=document.createElement(\"div\");' +
         '      _box.setAttribute(\"style\",\"max-width:460px;width:100%;padding:28px;border-radius:16px;background:#1e293b;border:1px solid rgba(255,255,255,.14);text-align:center\");' +
-        '      var _title=document.createElement(\"div\");_title.setAttribute(\"style\",\"font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5\");_title.textContent=\"会话已断开\";' +
-        '      var _desc=document.createElement(\"div\");_desc.setAttribute(\"style\",\"color:#e2e8f0;margin-bottom:18px\");_desc.textContent=_text;' +
+        '      var _title=document.createElement(\"div\");_title.setAttribute(\"style\",\"font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5\");_title.textContent=heading;' +
+        '      var _desc=document.createElement(\"div\");_desc.setAttribute(\"style\",\"color:#e2e8f0;margin-bottom:18px\");_desc.textContent=text;' +
         '      var _btn=document.createElement(\"button\");_btn.type=\"button\";_btn.textContent=\"关闭标签页\";_btn.setAttribute(\"style\",\"padding:9px 20px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer\");_btn.addEventListener(\"click\",function(){window.close();});' +
         '      _box.appendChild(_title);_box.appendChild(_desc);_box.appendChild(_btn);_mask.appendChild(_box);document.body.appendChild(_mask);' +
         '    }catch(e){}' +
+        '  };' +
+        '  var _closePopupWithNotice=function(message){' +
+        '    if(window.__portalReclaimClosing){return;}' +
+        '    window.__portalReclaimClosing=true;' +
+        '    _stopReporting();' +
+        '    _notifySessionEnd();' +
+        '    _showClosedOverlay(\"会话已断开\",(typeof message===\"string\"&&message)?message:_defaultReclaimMessage);' +
+        '  };' +
+        '  var _closePopupAfterAppExit=function(){' +
+        '    if(window.__portalReclaimClosing){return;}' +
+        '    window.__portalReclaimClosing=true;' +
+        '    _stopReporting();' +
+        '    _notifySessionEnd();' +
+        '    _showClosedOverlay(\"应用已退出\",\"远程应用已关闭，正在关闭此标签页...\");' +
+        '    try{window.close();}catch(e){}' +
         '  };' +
         '  var _createFallbackControl=function(){' +
         '    var _stopped=false;' +
@@ -133,6 +145,7 @@ function _renderGuacWindow(win, appName, data) {
         '  var _stopReporting=function(){' +
         '    if(_hbTimer){clearInterval(_hbTimer);_hbTimer=0;}' +
         '    if(_activityTimer){clearInterval(_activityTimer);_activityTimer=0;}' +
+        '    if(_disconnectTimer){clearInterval(_disconnectTimer);_disconnectTimer=0;}' +
         '    if(_activityHandler){' +
         '      window.removeEventListener(\"focus\",_activityHandler);' +
         '      document.removeEventListener(\"click\",_activityHandler,true);' +
@@ -165,12 +178,26 @@ function _renderGuacWindow(win, appName, data) {
         '      _doc.addEventListener(\"mousemove\",_onAct,{capture:true,passive:true});' +
         '    }catch(e){}' +
         '  };' +
+        '  var _checkGuacamoleDisconnect=function(){' +
+        '    if(window.__portalReclaimClosing){return;}' +
+        '    try{' +
+        '      var _win=f.contentWindow;var _doc=f.contentDocument;' +
+        '      if(!_win||!_win.angular||!_doc){return;}' +
+        '      var _view=_doc.querySelector(\".client-view\");if(!_view){return;}' +
+        '      var _scope=_win.angular.element(_view).scope();if(!_scope){return;}' +
+        '      var _clients=_scope.clientGroup&&Array.isArray(_scope.clientGroup.clients)?_scope.clientGroup.clients:(_scope.client?[_scope.client]:[]);' +
+        '      var _c=_clients[0];var _state=_c&&_c.clientState?String(_c.clientState.connectionState||\"\").toUpperCase():\"\";' +
+        '      if(_state===\"CONNECTED\"){_sawGuacConnected=true;return;}' +
+        '      if(_sawGuacConnected&&_state===\"DISCONNECTED\"){_closePopupAfterAppExit();}' +
+        '    }catch(e){}' +
+        '  };' +
         '  var _startReporting=function(){' +
         '    _hbTimer=setInterval(function(){_postMonitor(_hbUrl);},30000);' +
         '    _activityHandler=function(force){var _now=Date.now();if(force!==true&&_now-_lastActivitySentAt<10000){return;}_lastActivitySentAt=_now;_postMonitor(_activityUrl);};' +
         '    f.addEventListener(\"load\",function(){_bindIframeActivity();_activityHandler(true);});' +
         '    _bindIframeActivity();' +
         '    _activityTimer=setInterval(function(){_bindIframeActivity();if(_control&&_control.shouldReport()&&document.hasFocus()){_activityHandler(true);}},15000);' +
+        '    _disconnectTimer=setInterval(_checkGuacamoleDisconnect,800);' +
         '    window.addEventListener(\"focus\",_activityHandler);' +
         '    document.addEventListener(\"click\",_activityHandler,true);' +
         '    document.addEventListener(\"keydown\",_activityHandler,true);' +
@@ -178,7 +205,7 @@ function _renderGuacWindow(win, appName, data) {
         '  import(\"/js/portal-session-control.js\")' +
         '    .then(function(mod){_control=mod.createPortalSessionControl({onReclaimed:_closePopupWithNotice});_startReporting();})' +
         '    .catch(function(){_control=_createFallbackControl();_startReporting();});' +
-        '  window.addEventListener(\"beforeunload\",function(){if(_control&&!_control.shouldReport()){return;}_notifySessionEnd();});' +
+        '  window.addEventListener(\"beforeunload\",function(){if(window.__portalReclaimClosing){return;}if(_control&&!_control.shouldReport()){return;}_notifySessionEnd();});' +
         '}' +
         '</script></body></html>'
     );

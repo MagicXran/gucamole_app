@@ -103,29 +103,50 @@ public static class WinMax {
 }
 "@
 $mySid = (Get-Process -Id $PID).SessionId
-$targets = '^(freecad|acad|elmergui|comsol|comsolclient|runwb2|fluent|cx\d+|lsprepost.*|ansys.*)$'
+$targets = '^(freecad|acad|elmergui|elmer.*|comsol|comsolclient|runwb2|ansys.*|fluent|cx\d+|fl\d+|lsprepost.*|lsrun)$'
 $seen = @{}
-$deadline = (Get-Date).AddSeconds(90)
-while ((Get-Date) -lt $deadline) {
-    [WinMax]::EnumWindows({
-        param($hWnd, $lParam)
-        if ($seen.ContainsKey($hWnd.ToInt64())) { return $true }
-        if (-not [WinMax]::IsWindowVisible($hWnd)) { return $true }
-        if (([WinMax]::GetWindowLong($hWnd, -16) -band 0x10000) -eq 0) { return $true }
-        [uint32]$wpid = 0
-        [void][WinMax]::GetWindowThreadProcessId($hWnd, [ref]$wpid)
-        $p = Get-Process -Id $wpid -ErrorAction SilentlyContinue
-        if (-not $p -or $p.SessionId -ne $mySid -or $p.ProcessName -notmatch $targets) { return $true }
-        $sb = New-Object System.Text.StringBuilder 256
-        [void][WinMax]::GetWindowText($hWnd, $sb, 256)
-        if ($sb.ToString() -match 'Fluent Launcher|Splash|Loading') { return $true }
-        $rc = New-Object WinMax+RECT
-        [void][WinMax]::GetWindowRect($hWnd, [ref]$rc)
-        if (($rc.Right - $rc.Left) -lt 400 -or ($rc.Bottom - $rc.Top) -lt 300) { return $true }
-        if (-not [WinMax]::IsZoomed($hWnd)) { [void][WinMax]::ShowWindow($hWnd, 3) }
-        $seen[$hWnd.ToInt64()] = $true
-        return $true
-    }, [IntPtr]::Zero) | Out-Null
+$sawApp = $false
+$zeroCount = 0
+$maxDeadline = (Get-Date).AddSeconds(90)
+while ($true) {
+    $now = Get-Date
+    $apps = Get-Process | Where-Object { $_.SessionId -eq $mySid -and $_.ProcessName -match $targets }
+    if ($apps) {
+        $sawApp = $true
+        $zeroCount = 0
+        if ($now -lt $maxDeadline) {
+            [WinMax]::EnumWindows({
+                param($hWnd, $lParam)
+                if ($seen.ContainsKey($hWnd.ToInt64())) { return $true }
+                if (-not [WinMax]::IsWindowVisible($hWnd)) { return $true }
+                if (([WinMax]::GetWindowLong($hWnd, -16) -band 0x10000) -eq 0) { return $true }
+                [uint32]$wpid = 0
+                [void][WinMax]::GetWindowThreadProcessId($hWnd, [ref]$wpid)
+                $p = Get-Process -Id $wpid -ErrorAction SilentlyContinue
+                if (-not $p -or $p.SessionId -ne $mySid -or $p.ProcessName -notmatch $targets) { return $true }
+                $sb = New-Object System.Text.StringBuilder 256
+                [void][WinMax]::GetWindowText($hWnd, $sb, 256)
+                if ($sb.ToString() -match 'Fluent Launcher|Splash|Loading') { return $true }
+                $rc = New-Object WinMax+RECT
+                [void][WinMax]::GetWindowRect($hWnd, [ref]$rc)
+                if (($rc.Right - $rc.Left) -lt 400 -or ($rc.Bottom - $rc.Top) -lt 300) { return $true }
+                if (-not [WinMax]::IsZoomed($hWnd)) { [void][WinMax]::ShowWindow($hWnd, 3) }
+                $seen[$hWnd.ToInt64()] = $true
+                return $true
+            }, [IntPtr]::Zero) | Out-Null
+        }
+    } elseif ($sawApp) {
+        $zeroCount++
+        if ($zeroCount -ge 4) {
+            # Only force immediate logoff in RemoteApp sessions (no explorer.exe desktop shell).
+            if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mySid })) {
+                Start-Process -FilePath "logoff.exe" -ArgumentList "$mySid" -WindowStyle Hidden
+            }
+            break
+        }
+    } elseif ($now -gt $maxDeadline) {
+        break
+    }
     Start-Sleep -Milliseconds 500
 }
 '@

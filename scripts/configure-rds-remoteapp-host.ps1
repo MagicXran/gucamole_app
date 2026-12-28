@@ -42,7 +42,7 @@ if ($EnableDriveMappingTask) {
     $cmdBody = @"
 @echo off
 setlocal
-for /L %%i in (1,1,15) do (
+for /L %%i in (1,1,20) do (
   if exist "\\tsclient\$ShareName\" (
     if not exist "${DriveLetter}:\" (
       net use ${DriveLetter}: "\\tsclient\$ShareName" /persistent:no >nul 2>&1
@@ -55,13 +55,18 @@ exit /b 0
 "@
     [System.IO.File]::WriteAllText($mapScript, $cmdBody, [System.Text.Encoding]::ASCII)
 
+    # Launch hidden via wscript so RemoteApp (RAIL) never flashes a cmd.exe window.
+    $vbsScript = Join-Path $scriptDir "map-userspace-hidden.vbs"
+    $vbsBody = "CreateObject(""WScript.Shell"").Run """"""$mapScript"""""", 0, False"
+    [System.IO.File]::WriteAllText($vbsScript, $vbsBody, [System.Text.Encoding]::ASCII)
+
     $taskName = "PortalMap${ShareName}Drive"
-    $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$mapScript`""
+    $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$vbsScript`""
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     $principal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Users" -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-    Write-Host "Registered logon task '$taskName' -> ${DriveLetter}: \\tsclient\$ShareName"
+    Write-Host "Registered hidden logon task '$taskName' -> ${DriveLetter}: \\tsclient\$ShareName"
 }
 
 Write-Host "=== Verified RDS state on $env:COMPUTERNAME ==="

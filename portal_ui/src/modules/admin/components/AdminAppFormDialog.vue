@@ -95,11 +95,11 @@
         <h3>RemoteApp 启动</h3>
         <div class="admin-app-dialog__grid">
           <label><span>RemoteApp</span><input v-model="form.remote_app" placeholder="如 ||notepad" data-testid="admin-app-remote-app"></label>
-          <label><span>工作目录</span><input v-model="form.remote_app_dir" placeholder="默认 \\tsclient\UserSpace（用户空间）；如 Fluent 提示 UNC 弹窗请改用 C:\Users\Public\Documents" data-testid="admin-app-remote-dir"></label>
+          <label><span>工作目录</span><input v-model="form.remote_app_dir" placeholder="默认 \\tsclient\UserSpace（用户空间）；Fluent 等拒绝 UNC 的软件请用 C:\Users\Public\Documents 或映射盘 U:\" data-testid="admin-app-remote-dir"></label>
           <label class="admin-app-dialog__wide"><span>命令参数</span><input v-model="form.remote_app_args" data-testid="admin-app-remote-args"></label>
         </div>
         <p class="admin-app-dialog__hint">
-          新增软件默认工作目录为隔离共享盘 <code>\\tsclient\UserSpace</code>。个别拒绝 UNC 路径的 CAE 软件（如 Fluent 2021 R1 会弹出 Map Current Working Directory?）请单独设为本地目录 <code>C:\Users\Public\Documents</code>。一般限制会强制关闭浏览器传输、打印和麦克风；剪贴板由下方开关单独控制。
+          新增软件默认工作目录为隔离共享盘 <code>\\tsclient\UserSpace</code>。拒绝 UNC 路径的 CAE 软件（如 Fluent 2021 R1 会弹出 Map Current Working Directory?）请设为本地目录 <code>C:\Users\Public\Documents</code>（或在主机启用盘符映射后设为 <code>U:\</code>），并在软件内通过 <code>U:</code> 盘导入/保存文件以便在门户下载。一般限制会强制关闭浏览器传输、打印和麦克风；剪贴板由下方开关单独控制。
         </p>
       </section>
 

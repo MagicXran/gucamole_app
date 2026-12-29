@@ -314,7 +314,7 @@
             '</div>' +
             formGroup('RemoteApp', 'app-remote-app', app ? (app.remote_app || '') : '', 'text', false, '如 ||notepad') +
             '<div class="form-row">' +
-            formGroup('工作目录', 'app-remote-dir', app ? (app.remote_app_dir || '') : '\\\\tsclient\\UserSpace', 'text', false, '默认 \\\\tsclient\\UserSpace（用户空间）；如 Fluent 提示 UNC 弹窗请改用 C:\\Users\\Public\\Documents') +
+            formGroup('工作目录', 'app-remote-dir', app ? (app.remote_app_dir || '') : '\\\\tsclient\\UserSpace', 'text', false, '默认 \\\\tsclient\\UserSpace（用户空间）；Fluent 等拒绝 UNC 的软件请改用 C:\\Users\\Public\\Documents 或映射盘 U:\\') +
             formGroup('命令参数', 'app-remote-args', app ? (app.remote_app_args || '') : '') +
             '</div>' +
             '<div class="form-row">' +

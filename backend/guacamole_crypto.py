@@ -198,6 +198,9 @@ class GuacamoleCrypto:
             params["disable-copy"] = "true"
         if disable_paste:
             params["disable-paste"] = "true"
+        else:
+            # Guacamole 1.6.0 使用 normalize-clipboard（旧参数 clipboard-crlf 已被忽略）
+            params["normalize-clipboard"] = "windows"
 
         # 音频
         if enable_audio:

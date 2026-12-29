@@ -30,6 +30,8 @@
   - [BUG-018: 多用户并发打开应用时第二个用户跳 Guacamole 登录页](#bug-018-多用户并发打开应用时第二个用户跳-guacamole-登录页)
   - [BUG-019: Guacamole BAN Extension 锁定 Portal 容器 IP 导致全员瘫痪](#bug-019-guacamole-ban-extension-锁定-portal-容器-ip-导致全员瘫痪)
   - [BUG-020: 多用户打开同一 Electron RemoteApp（VSCode）黑屏/画面合并](#bug-020-多用户打开同一-electron-remoteappvscode黑屏画面合并)
+  - [BUG-021: HTTP 下本地到远程剪贴板粘贴失效与重复粘贴](#bug-021-http-下本地到远程剪贴板粘贴失效与重复粘贴)
+  - [BUG-022: Fluent 选择工作目录报 UNC 错误及 Select File 看不到用户目录](#bug-022-fluent-选择工作目录报-unc-错误及-select-file-看不到用户目录)
 - [三、参考资料汇总](#三参考资料汇总)
 
 ---
@@ -1732,6 +1734,83 @@ code.exe --user-data-dir C:\PortalProfiles\3     ← 独立数据目录 + 独立
 
 ---
 
+### BUG-021: HTTP 下本地到远程剪贴板粘贴失效与重复粘贴
+
+**严重等级：** 🔴 高（核心交互体验）
+
+**现象：**
+1. 门户部署在纯 HTTP 内网地址（如 `http://10.0.9.93:8880`），远程 RemoteApp 中文字可以复制到本机，但本机文字无法粘贴到远程。
+2. 早期桥接版本（`0654474`）直接按 `Ctrl+V` 无效；中间临时加入右上角「粘贴到远程」悬浮按钮后，不仅遮挡了 RemoteApp 关闭按钮，还出现粘贴重复（如粘贴 `"你干活不累吗"` 变成 `"你干活不累吗你干活不累吗"`）。
+
+**根因分析：**
+
+1. **HTTP 非安全上下文不对称限制**：
+   * 非 `localhost` 的 HTTP 页面中 `window.isSecureContext === false`，浏览器禁用 `navigator.clipboard.readText()`；远程 → 本地可借助 `document.execCommand('copy')` 兜底，但本地 → 远程无法由 JS 主动读取系统剪贴板，且 `#guac-menu` 侧边栏已被 `portal.css` + `portal-menu-lock.js` 隐藏并强制关闭。
+2. **`Guacamole.Keyboard` 抢先截获 `keydown`（直接导致 `Ctrl+V` 失效与双倍粘贴）**：
+   * 从 `guac-web` 1.6.0 源码（`guacamole-common-js/all.js`）确认，`Guacamole.Keyboard.listenTo()` 在 `document` 的 **capture 阶段**注册了 `keydown` / `keypress` / `keyup`（且在桥接脚本注入之前已注册）。
+   * 原桥接脚本同样把监听挂在 `document` capture 阶段，执行顺序晚于 `Guacamole.Keyboard`。结果用户按一次 `Ctrl+V` 时：
+     * `Guacamole.Keyboard` 先行把 `v` 键发往远端（第 1 次粘贴），并调用 `e.preventDefault()` 杀掉浏览器原生 `paste` 事件；
+     * 桥接脚本随后兜底超时读到空值或再次发送合成 `Ctrl+V`（第 2 次粘贴）。
+3. **`stream.onack` 被 `Guacamole.StringWriter` 静默覆盖**：
+   * `Guacamole.StringWriter` 内部创建 `Guacamole.ArrayBufferWriter(stream)` 时会重写 `stream.onack` 并转发到 `writer.onack`。原代码在构造 `StringWriter` 前设置 `stream.onack`，导致 ACK 回调永不触发（`lastAck` 始终为 `null`），只能盲等超时。
+4. **换行参数名不兼容 Guacamole 1.6.0**：
+   * `guacd` 1.6.0 只识别 `normalize-clipboard`（`windows` / `unix` / `preserve`），旧参数 `clipboard-crlf` 被忽略，日志持续提示 `No clipboard line-ending normalization specified`。
+5. **其他细节陷阱**：
+   * 仅判断 `e.key === 'v'` 会漏掉中文输入法下的 `e.code === 'KeyV'`；
+   * 早期依赖 `text !== lastRemoteText` 容易在远端剪贴板未更新本地缓存时误跳过推送。
+
+**解决方案：**
+
+1. **将拦截层提升到 `iframe.contentWindow` capture 阶段**（[launch.ts](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/portal_ui/src/modules/compute/services/launch.ts)、[portal-launch.js](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/frontend/js/portal-launch.js)）：
+   * `window` 捕获阶段永远先于 `document` 捕获阶段执行，配合 `e.stopImmediatePropagation()` 与 `e.stopPropagation()`，彻底阻止 `Guacamole.Keyboard` 抢先泄露 `v` 键及吞掉原生 `paste`；
+   * 在 `keydown(Ctrl+V)`（兼容 `e.code === "KeyV"`）中同步聚焦隐藏 `<textarea id="__portal-paste-sink">`，由 `window` capture 的 `paste` 监听（及 `input` 兜底）读取 `clipboardData.getData("text/plain")`；
+   * **完全移除右上角常驻「粘贴到远程」悬浮按钮**，恢复干净画面与原生焦点逻辑。
+2. **正确挂载 `writer.onack`**：
+   * 在 `new Guacamole.StringWriter(stream)` 之后设置 `writer.onack`，收到 `status.code === 0`（等待 60ms 供 RDPDR/CLIPRDR 落地，220ms 兜底）后仅发一次合成 `Ctrl+V`；若 `guacd` 返回非 0 错误码（如 `disable_paste=1` 或旧 token），弹 toast 显式提示。
+3. **修正后端剪贴板换行参数**（[guacamole_crypto.py](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/backend/guacamole_crypto.py)）：
+   * 未禁用粘贴时设置 `normalize-clipboard: "windows"`，替代被忽略的 `clipboard-crlf`。
+4. **部署生效注意事项**：
+   * 修改后端参数后需同步更新并重启 `portal-backend`，并清空 `guacamole_portal_db.token_cache`（默认 TTL 480 分钟），确保新会话不沿用旧参数。
+
+**验证结果：**
+* `pytest`（`test_guacamole_crypto.py`、`test_router_drive_transfer_policy.py`）30 passed，`portal_ui` 单元测试 12 passed，`npm --prefix portal_ui run build` 成功。
+* 在 `10.0.9.93` 实机使用 Edge 抓包测试 `LS-Run 2022 R2`（剪贴板写入 `"你干活不累吗"` 后直接连按两次 `Ctrl+V`）：无泄露 `v` 键，仅发 1 条 `clipboard` 流 + 1 组合成 `Ctrl+V`，`INPUT` 框两次均精准显示 `"你干活不累吗"`；`guacd` 日志确认输出 `Clipboard line ending normalization: Windows (CRLF)`。
+
+> **备注：** 若后续要求远程软件内「右键菜单 → 粘贴」也能读取本机剪贴板，需为 Nginx 启用 HTTPS 进入浏览器安全上下文，届时可原生打通而无需桥接脚本。
+
+---
+
+### BUG-022: Fluent 选择工作目录报 UNC 错误及 Select File 看不到用户目录
+
+**严重等级：** 🟡 中等（CAE 软件可用性）
+
+**现象：**
+1. 打开 Fluent 2021 R1（`10.0.3.31`，主机名 `PSD`）选择 `\\tsclient\UserSpace` 作为工作目录时，弹出 `Map Current Working Directory?`（`It can not be served as the current working directory. Do you want Fluent to map a driver for you?`）。
+2. 进入 Fluent 后打开 `Select File` 对话框，`My Computer` 下只有 `C:` 和 `D:`，看不到用户目录；但控制台显示 `Cleanup script file is \\tsclient\UserSpace\cleanup-fluent-PSD-9908.bat`，证明 `UserSpace` 共享本身已挂载且可写。
+
+**根因分析：**
+
+1. **UNC 路径不能作为 Windows `cmd.exe` / Fluent 的 CWD**：`\\tsclient\UserSpace` 是 RDPDR 暴露的 UNC 路径，Fluent 启动脚本 `cleanup-fluent-*.bat` 和 MPI 要求本地盘符作为工作目录。
+2. **Fluent 2021 R1 的 `Select File` 为自绘对话框**：不展示 Windows Shell 虚拟节点（`此电脑 → 重定向的驱动程序和文件夹 → Workspace 上的 UserSpace`），只枚举真实逻辑盘符。
+3. **远端主机 `PSD` 缺失盘符映射且存在 UAC 令牌隔离风险**：
+   * 实机核查发现 `PSD` 的 `C:\ProgramData\PortalRemoteApp\map-userspace-hidden.vbs` 只启动了 `auto-maximize.ps1`，未包含 `map-userspace.cmd`；
+   * 计划任务 `PortalMapUserSpaceDrive` 使用 `RunLevel Limited`，而 `Administrator` 提权会话默认与普通令牌隔离映射盘符（缺少 `EnableLinkedConnections = 1`）。
+
+**解决方案：**
+
+1. **加固主机配置脚本**（[configure-rds-remoteapp-host.ps1](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/scripts/configure-rds-remoteapp-host.ps1)）：
+   * 开启 `-EnableDriveMappingTask` 时先检查路径存在再写入 `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLinkedConnections = 1`（DWORD）；
+   * 将 `map-userspace.cmd` 等待 `\\tsclient\UserSpace` 就绪的轮询从 20 次提高到 45 次，先清理失效盘符再 `net use U: "\\tsclient\UserSpace" /persistent:no`，并将日志写入 `%TEMP%\portal-map-userspace.log`。
+2. **在 `PSD`（`10.0.3.31`）实机重新应用脚本**：
+   * 执行 `-Apply -EnableDriveMappingTask -EnableAutoMaximize -ShareName UserSpace -DriveLetter U`；
+   * 实机启动 Fluent 后确认 `%TEMP%\portal-map-userspace.log` 记录 `mapped U: ok on attempt 1`（任务退出码 `0`）。
+3. **工作目录与数据下载分离（更新引导与表单提示）**：
+   * Fluent 等 CAE 软件 `remote_app_dir` 固定为 `C:\Users\Public\Documents`（避免 UNC 弹窗和 RDPDR 求解 I/O 拖慢）；
+   * 用户通过门户「个人空间」上传/下载的文件与远程 `\\tsclient\UserSpace`（即 `U:\`）指向同一块 Docker Volume（`/drive/portal_u{user_id}`），计算后保存/导出到 `U:\` 即可在门户走 Nginx `X-Accel-Redirect` 零拷贝高速下载；
+   * 同步更新 [useOnboardingGuide.ts](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/portal_ui/src/shell/useOnboardingGuide.ts)、[AdminAppFormDialog.vue](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/portal_ui/src/modules/admin/components/AdminAppFormDialog.vue) 和 [admin-app-modal-ui.js](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/frontend/js/admin-app-modal-ui.js)。
+
+---
+
 ## 三、参考资料汇总
 
 ### 官方文档
@@ -1807,3 +1886,4 @@ code.exe --user-data-dir C:\PortalProfiles\3     ← 独立数据目录 + 独立
 > | 2026-03-08 | 追加 BUG-017：Admin 修改应用后缓存未失效，Session 缓存失效策略修复 |
 > | 2026-03-08 | 追加 BUG-018：同一浏览器多账号 localStorage 互踢（设计限制）；BUG-019：BAN Extension 锁定容器 IP 致全员瘫痪（已修复） |
 > | 2026-03-10 | 追加 BUG-020：多用户打开同一 Electron RemoteApp（VSCode）黑屏/画面合并 — Electron 单实例 IPC 管道跨 session 可见 |
+> | 2026-12-29 | 追加 BUG-021：HTTP 下直接 `Ctrl+V` 失效与重复粘贴（`window` 捕获拦截 + `writer.onack` + `normalize-clipboard`）；BUG-022：Fluent UNC 工作目录报错与 `U:` 盘映射及 `EnableLinkedConnections` 修复 |

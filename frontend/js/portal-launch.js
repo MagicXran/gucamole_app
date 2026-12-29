@@ -178,6 +178,14 @@ function _renderGuacWindow(win, appName, data) {
         '      _doc.addEventListener(\"mousemove\",_onAct,{capture:true,passive:true});' +
         '    }catch(e){}' +
         '  };' +
+        '  var _showPasteToast=function(text,isErr){' +
+        '    try{' +
+        '      var _el=document.getElementById(\"__portal-paste-toast\");' +
+        '      if(!_el){_el=document.createElement(\"div\");_el.id=\"__portal-paste-toast\";_el.setAttribute(\"style\",\"position:fixed;top:46px;right:14px;z-index:2147483646;padding:7px 12px;border-radius:10px;font:12px/1.4 -apple-system,BlinkMacSystemFont,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:#fff;box-shadow:0 10px 28px rgba(0,0,0,.35);pointer-events:none;transition:opacity .2s ease\");document.body.appendChild(_el);}' +
+        '      _el.style.background=isErr?\"rgba(185,28,28,.94)\":\"rgba(15,23,42,.9)\";_el.textContent=text;_el.style.opacity=\"1\";' +
+        '      clearTimeout(window.__portalPasteToastTimer||0);window.__portalPasteToastTimer=setTimeout(function(){_el.style.opacity=\"0\";},isErr?4200:1800);' +
+        '    }catch(e){}' +
+        '  };' +
         '  var _bindIframePasteBridge=function(){' +
         '    try{' +
         '      var _win=f.contentWindow;var _doc=f.contentDocument;' +
@@ -192,52 +200,60 @@ function _renderGuacWindow(win, appName, data) {
         '      };' +
         '      var _ctx0=_getManaged();if(!_ctx0||!_ctx0.managed||!_ctx0.managed.client){return;}' +
         '      _doc.__portalPasteBound=true;' +
-        '      var _lastRemoteText=null;var _physicalCtrlDown=false;var _pasteBusy=false;var _pendingFinish=null;' +
-        '      if(_ctx0.scope.$root&&!_win.__portalClipWatchBound){' +
-        '        _win.__portalClipWatchBound=true;' +
-        '        _ctx0.scope.$root.$on(\"guacClipboard\",function(_ev,data){if(data&&data.source&&typeof data.data===\"string\"){_lastRemoteText=data.data;}});' +
-        '      }' +
-        '      var _sink=_doc.createElement(\"textarea\");_sink.id=\"__portal-paste-sink\";_sink.setAttribute(\"aria-hidden\",\"true\");_sink.tabIndex=-1;' +
-        '      _sink.setAttribute(\"style\",\"position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;resize:none;overflow:hidden;\");' +
+        '      var _physicalCtrlDown=false;var _pasteBusy=false;var _pendingFinish=null;' +
+        '      var _dbg={lastEvent:\"\",lastLen:0,lastAck:null,lastError:\"\"};_win.__portalPasteDebug=_dbg;window.__portalPasteDebug=_dbg;' +
+        '      var _sink=_doc.createElement(\"textarea\");_sink.id=\"__portal-paste-sink\";_sink.tabIndex=-1;_sink.setAttribute(\"autocomplete\",\"off\");' +
+        '      _sink.setAttribute(\"style\",\"position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;resize:none;overflow:hidden;\");' +
         '      _doc.body.appendChild(_sink);' +
-        '      var _sendPasteKeys=function(gc){if(!_physicalCtrlDown){gc.sendKeyEvent(1,0xFFE3);}gc.sendKeyEvent(1,0x0076);gc.sendKeyEvent(0,0x0076);if(!_physicalCtrlDown){gc.sendKeyEvent(0,0xFFE3);}};' +
-        '      var _pushAndPaste=function(gc,text){' +
-        '        var _shouldPush=typeof text===\"string\"&&text.length>0&&text!==_lastRemoteText;' +
-        '        if(_shouldPush&&_win.Guacamole&&_win.Guacamole.StringWriter&&typeof gc.createClipboardStream===\"function\"){' +
-        '          try{var _st=gc.createClipboardStream(\"text/plain\");var _wr=new _win.Guacamole.StringWriter(_st);_wr.sendText(text);_wr.sendEnd();}catch(err){}' +
-        '        }' +
-        '        _win.setTimeout(function(){try{_sendPasteKeys(gc);}catch(err){}_pasteBusy=false;},_shouldPush?150:0);' +
+        '      var _isKeyV=function(e){return String(e.code||\"\")===\"KeyV\"||String(e.key||\"\").toLowerCase()===\"v\";};' +
+        '      var _sendPasteKeys=function(gc,forceCtrl){var _nc=forceCtrl||!_physicalCtrlDown;if(_nc){gc.sendKeyEvent(1,0xFFE3);}gc.sendKeyEvent(1,0x0076);gc.sendKeyEvent(0,0x0076);if(_nc){gc.sendKeyEvent(0,0xFFE3);}};' +
+        '      var _encB64=function(str){var _b=new TextEncoder().encode(str);var _s=\"\";for(var _i=0;_i<_b.length;_i++){_s+=String.fromCharCode(_b[_i]);}return _win.btoa(_s);};' +
+        '      var _pushTextToRemote=function(gc,text,autoPaste,forceCtrl){' +
+        '        _dbg.lastLen=typeof text===\"string\"?text.length:0;_dbg.lastAck=null;_dbg.lastError=\"\";' +
+        '        if(typeof text!==\"string\"||!text.length){if(autoPaste){try{_sendPasteKeys(gc,forceCtrl);}catch(err){_dbg.lastError=String(err);}}_pasteBusy=false;return;}' +
+        '        var _fired=false;var _fbTimer=0;' +
+        '        var _trig=function(ms){if(_fired){return;}_fired=true;if(_fbTimer){_win.clearTimeout(_fbTimer);_fbTimer=0;}_win.setTimeout(function(){if(autoPaste){try{_sendPasteKeys(gc,forceCtrl);}catch(err){_dbg.lastError=String(err);}}_pasteBusy=false;},ms);};' +
+        '        if(typeof gc.createClipboardStream!==\"function\"){_dbg.lastError=\"no createClipboardStream\";_trig(0);return;}' +
+        '        try{' +
+        '          var _st=gc.createClipboardStream(\"text/plain\");' +
+        '          var _onAck=function(st){_dbg.lastAck=st?st.code:0;if(st&&st.code&&st.code!==0){_dbg.lastError=\"clipboard ack \"+st.code;_showPasteToast(\"远程会话拒绝写入剪贴板 (code=\"+st.code+\")，请检查 disable_paste 或重建会话\",true);if(_fbTimer){_win.clearTimeout(_fbTimer);_fbTimer=0;}_fired=true;_pasteBusy=false;return;}_trig(60);};' +
+        '          if(_win.Guacamole&&_win.Guacamole.StringWriter){var _wr=new _win.Guacamole.StringWriter(_st);_wr.onack=_onAck;for(var _i=0;_i<text.length;_i+=4096){_wr.sendText(text.slice(_i,_i+4096));}_wr.sendEnd();}' +
+        '          else{_st.onack=_onAck;for(var _j=0;_j<text.length;_j+=4096){_st.sendBlob(_encB64(text.slice(_j,_j+4096)));}_st.sendEnd();}' +
+        '          _fbTimer=_win.setTimeout(function(){_trig(0);},220);' +
+        '        }catch(err){_dbg.lastError=String(err);_showPasteToast(\"粘贴桥接异常: \"+_dbg.lastError,true);_trig(0);}' +
         '      };' +
-        '      _doc.addEventListener(\"paste\",function(pe){' +
-        '        var _txt=(pe.clipboardData&&typeof pe.clipboardData.getData===\"function\")?pe.clipboardData.getData(\"text/plain\"):\"\";' +
-        '        if(_pendingFinish){pe.preventDefault();pe.stopPropagation();var _fn=_pendingFinish;_pendingFinish=null;_fn(_txt);return;}' +
+        '      var _onPaste=function(pe){' +
+        '        var _txt=(pe.clipboardData&&typeof pe.clipboardData.getData===\"function\")?pe.clipboardData.getData(\"text/plain\"):\"\";_dbg.lastEvent=\"paste\";' +
+        '        if(_pendingFinish){pe.preventDefault();pe.stopPropagation();pe.stopImmediatePropagation();var _fn=_pendingFinish;_pendingFinish=null;_fn(_txt);return;}' +
         '        var _cur=_getManaged();if(!_cur||!_cur.managed||!_cur.managed.client){return;}' +
         '        var _state=_cur.managed.clientState?String(_cur.managed.clientState.connectionState||\"\").toUpperCase():\"\";' +
         '        if(_state!==\"CONNECTED\"||_pasteBusy){return;}' +
-        '        pe.preventDefault();pe.stopPropagation();_pasteBusy=true;_pushAndPaste(_cur.managed.client,_txt);' +
-        '      },true);' +
-        '      _doc.addEventListener(\"keyup\",function(e){if(e.key===\"Control\"){_physicalCtrlDown=false;}},true);' +
+        '        pe.preventDefault();pe.stopPropagation();pe.stopImmediatePropagation();_pasteBusy=true;_pushTextToRemote(_cur.managed.client,_txt,true,false);' +
+        '      };' +
+        '      _win.addEventListener(\"paste\",_onPaste,true);' +
+        '      _sink.addEventListener(\"input\",function(){if(_pendingFinish&&_sink.value){_dbg.lastEvent=\"sink-input\";var _fn=_pendingFinish;_pendingFinish=null;_fn(_sink.value);}});' +
+        '      _win.addEventListener(\"keyup\",function(e){if(e.key===\"Control\"){_physicalCtrlDown=false;return;}if(_pasteBusy&&_isKeyV(e)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}},true);' +
         '      _win.addEventListener(\"blur\",function(){_physicalCtrlDown=false;});' +
-        '      _doc.addEventListener(\"keydown\",function(e){' +
+        '      _win.addEventListener(\"keydown\",function(e){' +
         '        if(e.key===\"Control\"){_physicalCtrlDown=true;return;}' +
-        '        if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||String(e.key||\"\").toLowerCase()!==\"v\"){return;}' +
+        '        if(!e.ctrlKey||e.altKey||e.metaKey||!_isKeyV(e)){return;}' +
         '        var _cur=_getManaged();if(!_cur||!_cur.managed||!_cur.managed.client){return;}' +
         '        var _state=_cur.managed.clientState?String(_cur.managed.clientState.connectionState||\"\").toUpperCase():\"\";' +
         '        if(_state!==\"CONNECTED\"){return;}' +
-        '        if(e.repeat||_pasteBusy){e.preventDefault();e.stopPropagation();return;}' +
-        '        _pasteBusy=true;e.stopPropagation();' +
+        '        if(e.repeat||_pasteBusy){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return;}' +
+        '        _pasteBusy=true;_dbg.lastEvent=\"keydown-ctrl-v\";e.stopPropagation();e.stopImmediatePropagation();' +
         '        var _prevActive=_doc.activeElement;var _gc=_cur.managed.client;var _done=false;var _timer=0;' +
         '        var _finish=function(text){' +
         '          if(_done){return;}_done=true;_pendingFinish=null;if(_timer){_win.clearTimeout(_timer);}' +
         '          _sink.value=\"\";' +
         '          try{if(_prevActive&&_prevActive!==_sink&&_prevActive.focus){_prevActive.focus({preventScroll:true});}f.focus();}catch(err){}' +
-        '          _pushAndPaste(_gc,text);' +
+        '          _pushTextToRemote(_gc,text,true,false);' +
         '        };' +
         '        _pendingFinish=_finish;_sink.value=\"\";' +
-        '        if(!_prevActive||_prevActive.tagName!==\"TEXTAREA\"){try{_sink.focus({preventScroll:true});}catch(err){}}' +
-        '        _timer=_win.setTimeout(function(){_finish(_sink.value);},120);' +
+        '        try{_sink.focus({preventScroll:true});_sink.select();}catch(err){}' +
+        '        _timer=_win.setTimeout(function(){_finish(_sink.value);},160);' +
         '      },true);' +
-        '    }catch(e){}' +
+        '    }catch(e){window.__portalPasteDebug={lastError:String(e)};}' +
         '  };' +
         '  var _checkGuacamoleDisconnect=function(){' +
         '    if(window.__portalReclaimClosing){return;}' +

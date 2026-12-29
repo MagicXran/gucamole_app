@@ -54,6 +54,11 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('document.addEventListener("click",focusGuacamoleFrame,true)')
     expect(html).toContain('bindIframePasteBridge')
     expect(html).toContain('createClipboardStream("text/plain")')
+    expect(html).toContain('win.addEventListener("keydown"')
+    expect(html).toContain('stopImmediatePropagation()')
+    expect(html).toContain('writer.onack=onAck')
+    expect(html).toContain('code==="KeyV"')
+    expect(html).not.toContain('__portal-paste-helper')
   })
 
   it('surfaces server detail instead of generic 409 text', async () => {

@@ -14,12 +14,14 @@ $tsMain = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server"
 $tsPol  = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
 $rdpTcp = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
 $expPol = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+$sysPol = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 
 Write-Host "=== Current RDS state on $env:COMPUTERNAME ==="
 Get-ItemProperty $tsMain -ErrorAction SilentlyContinue | Select-Object fSingleSessionPerUser, fDenyTSConnections | Format-List
 Get-ItemProperty $tsPol  -ErrorAction SilentlyContinue | Select-Object fSingleSessionPerUser, RemoteAppLogoffTimeLimit, MaxDisconnectionTime, MaxIdleTime, MaxConnectionTime, fResetBroken | Format-List
 Get-ItemProperty $rdpTcp -ErrorAction SilentlyContinue | Select-Object fDisableCdm, fInheritReconnectSame, fReconnectSame, fResetBroken, MaxDisconnectionTime | Format-List
 Get-ItemProperty $expPol -ErrorAction SilentlyContinue | Select-Object NoDrives | Format-List
+Get-ItemProperty $sysPol -ErrorAction SilentlyContinue | Select-Object EnableLinkedConnections | Format-List
 Get-PSDrive -PSProvider FileSystem | Format-Table Name, Root, DisplayRoot -AutoSize
 
 if (-not $Apply) {
@@ -62,19 +64,33 @@ if ($EnableDriveMappingTask -or $EnableAutoMaximize) {
     $vbsLines = @('Dim sh: Set sh = CreateObject("WScript.Shell")')
 
     if ($EnableDriveMappingTask) {
+        # Share mapped network drives across standard and elevated (UAC/Administrator) tokens
+        # so Fluent and other CAE apps launched under Administrator can see U:\ in Select File.
+        if (-not (Test-Path $sysPol)) {
+            New-Item -Path $sysPol -Force | Out-Null
+        }
+        Set-ItemProperty -Path $sysPol -Name EnableLinkedConnections -Type DWord -Value 1
+
         $mapScript = Join-Path $scriptDir "map-userspace.cmd"
         $cmdBody = @"
 @echo off
 setlocal
-for /L %%i in (1,1,20) do (
+set "LOG=%TEMP%\portal-map-userspace.log"
+echo [%DATE% %TIME%] start mapping ${DriveLetter}: to \\tsclient\$ShareName > "%LOG%"
+for /L %%i in (1,1,45) do (
   if exist "\\tsclient\$ShareName\" (
     if not exist "${DriveLetter}:\" (
-      net use ${DriveLetter}: "\\tsclient\$ShareName" /persistent:no >nul 2>&1
+      net use ${DriveLetter}: /delete /y >> "%LOG%" 2>&1
+      net use ${DriveLetter}: "\\tsclient\$ShareName" /persistent:no >> "%LOG%" 2>&1
     )
-    exit /b 0
+    if exist "${DriveLetter}:\" (
+      echo [%DATE% %TIME%] mapped ${DriveLetter}: ok on attempt %%i >> "%LOG%"
+      exit /b 0
+    )
   )
   ping -n 2 127.0.0.1 >nul
 )
+echo [%DATE% %TIME%] timeout waiting for \\tsclient\$ShareName >> "%LOG%"
 exit /b 0
 "@
         [System.IO.File]::WriteAllText($mapScript, $cmdBody, [System.Text.Encoding]::ASCII)
@@ -171,3 +187,4 @@ Write-Host "=== Verified RDS state on $env:COMPUTERNAME ==="
 Get-ItemProperty $tsMain | Select-Object fSingleSessionPerUser | Format-List
 Get-ItemProperty $tsPol  | Select-Object fSingleSessionPerUser, RemoteAppLogoffTimeLimit, MaxDisconnectionTime, fResetBroken | Format-List
 Get-ItemProperty $expPol -ErrorAction SilentlyContinue | Select-Object NoDrives | Format-List
+Get-ItemProperty $sysPol -ErrorAction SilentlyContinue | Select-Object EnableLinkedConnections | Format-List

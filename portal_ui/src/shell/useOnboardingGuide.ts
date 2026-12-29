@@ -94,7 +94,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
       {
         icon: 'drive',
         title: '唯一共享入口',
-        description: '路径为：此电脑 → 重定向的驱动程序和文件夹 → Workspace 上的 UserSpace。',
+        description: '原生对话框路径：此电脑 → 重定向的驱动程序和文件夹 → Workspace 上的 UserSpace；Fluent 等自绘对话框请直接选择 U: 盘，或在地址栏输入 \\\\tsclient\\UserSpace 回车。',
         tone: 'primary',
       },
       {

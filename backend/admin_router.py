@@ -907,6 +907,24 @@ def create_user(
     return user
 
 
+def _release_disabled_user_sessions(user_id: int) -> int:
+    """停用/软删除用户时释放其残留活跃会话并放行队列。"""
+    released = db.execute_update(
+        """
+        UPDATE active_session
+        SET status = 'disconnected', ended_at = NOW(), reclaim_reason = 'admin'
+        WHERE user_id = %(uid)s AND status IN ('active', 'reclaim_pending')
+        """,
+        {"uid": user_id},
+    )
+    if released and released > 0:
+        from backend.monitor import dispatch_ready_queue_entries
+        dispatch_ready_queue_entries()
+    if hasattr(pool_service, "cleanup_invalid_queue_entries"):
+        pool_service.cleanup_invalid_queue_entries(user_id=user_id)
+    return int(released or 0)
+
+
 @router.put("/users/{user_id}", response_model=UserAdminResponse)
 def update_user(
     user_id: int,
@@ -924,6 +942,7 @@ def update_user(
     set_parts = []
     params = {"id": user_id}
     bump_auth_version = False
+    disabled_user = False
 
     if req.display_name is not None:
         set_parts.append("display_name = %(display_name)s")
@@ -943,6 +962,8 @@ def update_user(
             set_parts.append("is_active = %(is_active)s")
             params["is_active"] = is_active
             bump_auth_version = True
+            if is_active == 0:
+                disabled_user = True
     if req.password:
         hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         set_parts.append("password_hash = %(password_hash)s")
@@ -967,6 +988,8 @@ def update_user(
     db.execute_update(
         f"UPDATE portal_user SET {', '.join(set_parts)} WHERE id = %(id)s", params,
     )
+    if disabled_user:
+        _release_disabled_user_sessions(user_id)
     guac_service.invalidate_user_session(f"portal_u{user_id}")
     client_ip = get_client_ip(request)
     log_action(
@@ -997,6 +1020,7 @@ def delete_user(
     db.execute_update(
         "UPDATE portal_user SET is_active = 0, auth_version = auth_version + 1 WHERE id = %(id)s", {"id": user_id},
     )
+    _release_disabled_user_sessions(user_id)
     guac_service.invalidate_user_session(f"portal_u{user_id}")
     client_ip = get_client_ip(request)
     log_action(

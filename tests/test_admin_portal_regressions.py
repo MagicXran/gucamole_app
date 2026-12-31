@@ -288,3 +288,68 @@ def test_admin_pool_router_exposes_pool_attachment_management_routes():
         route.path == "/api/admin/pools/{pool_id}/attachments" and "PUT" in route.methods
         for route in module.router.routes
     )
+
+
+def test_delete_and_disable_user_release_active_sessions_without_affecting_normal_updates(monkeypatch):
+    admin_module, fake_db = _load_admin_router_module()
+    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
+    admin = admin_module.UserInfo(user_id=1, username="admin", display_name="管理员", is_admin=True)
+
+    session_releases = []
+    dispatched = []
+    cleaned_queues = []
+
+    orig_query = fake_db.execute_query
+    orig_update = fake_db.execute_update
+
+    def tracking_query(query, params=None, fetch_one=False):
+        if "SELECT id, username FROM portal_user" in query:
+            return {"id": 5, "username": "zhangsan"}
+        return orig_query(query, params, fetch_one=fetch_one)
+
+    def tracking_update(query, params=None, conn=None):
+        if "UPDATE active_session" in query:
+            session_releases.append((query, dict(params or {})))
+            return 2
+        return orig_update(query, params, conn=conn)
+
+    fake_db.execute_query = tracking_query
+    fake_db.execute_update = tracking_update
+    fake_monitor = types.ModuleType("backend.monitor")
+    fake_monitor.dispatch_ready_queue_entries = lambda: dispatched.append(1)
+    monkeypatch.setitem(sys.modules, "backend.monitor", fake_monitor)
+    monkeypatch.setattr(
+        admin_module.pool_service,
+        "cleanup_invalid_queue_entries",
+        lambda user_id=None: cleaned_queues.append(user_id),
+        raising=False,
+    )
+
+    # Normal display_name update must NOT release active sessions
+    admin_module.update_user(
+        user_id=5,
+        req=admin_module.UserUpdateRequest(display_name="改名不关会话"),
+        request=request,
+        admin=admin,
+    )
+    assert session_releases == []
+    assert dispatched == []
+
+    # Disabling user via update_user(is_active=False) MUST release active sessions
+    admin_module.update_user(
+        user_id=5,
+        req=admin_module.UserUpdateRequest(is_active=False),
+        request=request,
+        admin=admin,
+    )
+    assert len(session_releases) == 1
+    assert session_releases[0][1] == {"uid": 5}
+    assert len(dispatched) == 1
+    assert cleaned_queues == [5]
+
+    # Soft-deleting user via delete_user MUST release active sessions
+    admin_module.delete_user(user_id=5, request=request, admin=admin)
+    assert len(session_releases) == 2
+    assert session_releases[1][1] == {"uid": 5}
+    assert len(dispatched) == 2
+    assert cleaned_queues == [5, 5]

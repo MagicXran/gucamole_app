@@ -43,7 +43,8 @@
   "monitor": {
     "heartbeat_interval_seconds": 30,
     "session_timeout_seconds": 120,
-    "orphan_idle_timeout_seconds": 3600,
+    "orphan_idle_timeout_seconds": 0,
+    "orphan_stale_timeout_seconds": 0,
     "cleanup_interval_seconds": 60
   },
   "launch_policy": {

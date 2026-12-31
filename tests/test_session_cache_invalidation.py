@@ -299,7 +299,7 @@ def test_reclaim_stale_sessions_handles_orphan_rows_with_null_pool_id():
 
     assert reclaimed == [{"session_id": "stale-null-pool", "user_id": 9}]
     assert db.marked == [("stale-null-pool", "stale", "reclaimed")]
-    assert db.fallback_stale_timeout_seconds == ResourcePoolService.DEFAULT_STALE_TIMEOUT_SECONDS
+    assert db.fallback_stale_timeout_seconds == ResourcePoolService.DEFAULT_ORPHAN_STALE_TIMEOUT_SECONDS
 
 
 def test_reclaim_idle_sessions_handles_orphan_rows_with_null_pool_id():
@@ -319,8 +319,8 @@ def test_reclaim_idle_sessions_handles_orphan_rows_with_null_pool_id():
 
 def test_default_orphan_timeouts_follow_distinct_monitor_configs():
     assert ResourcePoolService.DEFAULT_STALE_TIMEOUT_SECONDS == monitor.SESSION_TIMEOUT_SECONDS
-    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS == 3600
-    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS > monitor.SESSION_TIMEOUT_SECONDS
+    assert ResourcePoolService.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS == 0
+    assert ResourcePoolService.DEFAULT_ORPHAN_STALE_TIMEOUT_SECONDS == 0
 
 
 def test_prepare_launch_allows_second_session_in_same_pool_when_capacity_remains(monkeypatch):

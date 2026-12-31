@@ -78,8 +78,10 @@ function _renderGuacWindow(win, appName, data) {
         'document.body.addEventListener(\"click\",function(){f.focus()});' +
         'document.addEventListener(\"keydown\",function(e){if(document.activeElement!==f){e.preventDefault();f.focus();}},true);' +
         'var wb=new Blob([\"setInterval(function(){postMessage(1)},30000)\"],{type:\"text/javascript\"});' +
-        'var wk=new Worker(URL.createObjectURL(wb));' +
-        'wk.onmessage=function(){try{f.contentWindow.postMessage(\"keepalive\",\"*\")}catch(e){}};' +
+        'var wkUrl=URL.createObjectURL(wb);' +
+        'var wk=null;' +
+        'var _hbFromWorker=false;' +
+        'try{wk=new Worker(wkUrl);wk.onmessage=function(){try{f.contentWindow.postMessage(\"keepalive\",\"*\")}catch(e){}if(typeof window.__portalSendHeartbeat===\"function\"){window.__portalSendHeartbeat();}};_hbFromWorker=true;}catch(e){}' +
         'var _sid=\"' + (data.session_id || '') + '\";' +
         'var _token=\"' + getToken() + '\";' +
         'if(_sid){' +
@@ -146,6 +148,9 @@ function _renderGuacWindow(win, appName, data) {
         '    if(_hbTimer){clearInterval(_hbTimer);_hbTimer=0;}' +
         '    if(_activityTimer){clearInterval(_activityTimer);_activityTimer=0;}' +
         '    if(_disconnectTimer){clearInterval(_disconnectTimer);_disconnectTimer=0;}' +
+        '    window.__portalSendHeartbeat=null;' +
+        '    if(wk){try{wk.terminate();}catch(e){}wk=null;}' +
+        '    if(wkUrl){try{URL.revokeObjectURL(wkUrl);}catch(e){}wkUrl=\"\";}' +
         '    if(_activityHandler){' +
         '      window.removeEventListener(\"focus\",_activityHandler);' +
         '      document.removeEventListener(\"click\",_activityHandler,true);' +
@@ -270,7 +275,8 @@ function _renderGuacWindow(win, appName, data) {
         '    }catch(e){}' +
         '  };' +
         '  var _startReporting=function(){' +
-        '    _hbTimer=setInterval(function(){_postMonitor(_hbUrl);},30000);' +
+        '    window.__portalSendHeartbeat=function(){_postMonitor(_hbUrl);};' +
+        '    if(!_hbFromWorker){_hbTimer=setInterval(function(){_postMonitor(_hbUrl);},30000);}' +
         '    _activityHandler=function(force){var _now=Date.now();if(force!==true&&_now-_lastActivitySentAt<10000){return;}_lastActivitySentAt=_now;_postMonitor(_activityUrl);};' +
         '    f.addEventListener(\"load\",function(){_bindIframeActivity();_bindIframePasteBridge();_activityHandler(true);});' +
         '    _bindIframeActivity();_bindIframePasteBridge();' +
@@ -283,7 +289,7 @@ function _renderGuacWindow(win, appName, data) {
         '  import(\"/js/portal-session-control.js\")' +
         '    .then(function(mod){_control=mod.createPortalSessionControl({onReclaimed:_closePopupWithNotice});_startReporting();})' +
         '    .catch(function(){_control=_createFallbackControl();_startReporting();});' +
-        '  window.addEventListener(\"beforeunload\",function(){if(window.__portalReclaimClosing){return;}if(_control&&!_control.shouldReport()){return;}_notifySessionEnd();});' +
+        '  window.addEventListener(\"beforeunload\",function(){_stopReporting();if(window.__portalReclaimClosing){return;}if(_control&&!_control.shouldReport()){return;}_notifySessionEnd();});' +
         '}' +
         '</script></body></html>'
     );

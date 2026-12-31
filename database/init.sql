@@ -614,6 +614,18 @@ CREATE TABLE IF NOT EXISTS sdk_asset (
     FOREIGN KEY (version_id) REFERENCES sdk_version(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS portal_runtime_setting (
+    setting_key   VARCHAR(64)  PRIMARY KEY,
+    setting_value TEXT         NOT NULL,
+    updated_by    VARCHAR(100) DEFAULT NULL,
+    updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO portal_runtime_setting (setting_key, setting_value, updated_by)
+VALUES
+    ('orphan_idle_timeout_seconds', '0', 'init'),
+    ('orphan_stale_timeout_seconds', '0', 'init');
+
 -- 默认管理员 (密码: admin123，生产环境请立即修改)
 INSERT IGNORE INTO portal_user (id, username, password_hash, display_name, is_admin)
 VALUES (1, 'admin', '$2b$12$.zHt5ZnYYg9BLJ8sXI84U.Doz2rhgbAbghicuxjUNz5vN3lFdlytu', '管理员', 1);

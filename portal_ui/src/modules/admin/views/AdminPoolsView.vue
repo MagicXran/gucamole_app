@@ -3,10 +3,110 @@
     <header class="admin-ops-view__header">
       <div>
         <h1>容量池</h1>
-        <p>池级并发、自动放行、ready 宽限、失联/空闲回收策略。</p>
+        <p>池级并发、自动放行、ready 宽限、失联/空闲回收策略，以及无容量池应用的全局窗口保持时长。</p>
       </div>
       <button type="button" data-testid="admin-pool-create" @click="openCreate">新建容量池</button>
     </header>
+
+    <section class="admin-policy-card" data-testid="admin-session-policy-card">
+      <header class="admin-policy-card__header">
+        <div>
+          <h2>无容量池应用 · 窗口保持策略</h2>
+          <p>
+            直接作用于所有未绑定容量池的独立应用（如 freecad、Fluent 等），保存后立即生效，无需重启服务。
+            长时间仿真且不想自动关闭时，请勾选“永不自动回收”；若用户登录态（8 小时）过期后仍挂机计算，建议保持“失联回收”也为永不自动回收。
+          </p>
+        </div>
+        <div class="admin-policy-card__badges">
+          <span class="admin-policy-card__badge" data-testid="policy-idle-summary">
+            空闲：{{ formatRetention(policyMeta.orphan_idle_timeout_seconds) }}
+          </span>
+          <span class="admin-policy-card__badge" data-testid="policy-stale-summary">
+            失联：{{ formatRetention(policyMeta.orphan_stale_timeout_seconds) }}
+          </span>
+        </div>
+      </header>
+
+      <div v-if="policyError" class="admin-ops-view__state admin-ops-view__state--error" data-testid="policy-error">
+        {{ policyError }}
+      </div>
+      <div v-if="policySuccess" class="admin-policy-card__success" data-testid="policy-success">
+        {{ policySuccess }}
+      </div>
+
+      <div class="admin-policy-card__grid">
+        <div class="admin-policy-card__field">
+          <span class="admin-policy-card__label">空闲自动回收时长（无鼠标/键盘操作）</span>
+          <label class="admin-pools__checkbox">
+            <input
+              v-model="policyForm.idleUnlimited"
+              type="checkbox"
+              data-testid="policy-idle-unlimited"
+            >
+            <span>永不自动关闭（推荐用于长时间仿真）</span>
+          </label>
+          <div v-if="!policyForm.idleUnlimited" class="admin-policy-card__duration">
+            <input
+              v-model.number="policyForm.idleValue"
+              type="number"
+              min="1"
+              step="1"
+              data-testid="policy-idle-value"
+            >
+            <select v-model.number="policyForm.idleUnit" data-testid="policy-idle-unit">
+              <option :value="60">分钟</option>
+              <option :value="3600">小时</option>
+              <option :value="86400">天</option>
+              <option :value="1">秒</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="admin-policy-card__field">
+          <span class="admin-policy-card__label">失联心跳回收时长（断网/崩溃/标签冻结）</span>
+          <label class="admin-pools__checkbox">
+            <input
+              v-model="policyForm.staleUnlimited"
+              type="checkbox"
+              data-testid="policy-stale-unlimited"
+            >
+            <span>永不按失联回收（推荐用于 &gt;8 小时仿真）</span>
+          </label>
+          <div v-if="!policyForm.staleUnlimited" class="admin-policy-card__duration">
+            <input
+              v-model.number="policyForm.staleValue"
+              type="number"
+              min="1"
+              step="1"
+              data-testid="policy-stale-value"
+            >
+            <select v-model.number="policyForm.staleUnit" data-testid="policy-stale-unit">
+              <option :value="60">分钟</option>
+              <option :value="3600">小时</option>
+              <option :value="86400">天</option>
+              <option :value="1">秒</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <footer class="admin-policy-card__footer">
+        <span class="admin-policy-card__meta">
+          <template v-if="policyMeta.updated_at">
+            最近更新：{{ policyMeta.updated_at }}（{{ policyMeta.updated_by || '-' }}）
+          </template>
+          <template v-else>当前使用系统默认策略</template>
+        </span>
+        <button
+          type="button"
+          data-testid="policy-save"
+          :disabled="policySaving || policyLoading"
+          @click="submitPolicy"
+        >
+          {{ policySaving ? '保存中...' : '保存策略' }}
+        </button>
+      </footer>
+    </section>
 
     <div v-if="errorMessage" class="admin-ops-view__state admin-ops-view__state--error">{{ errorMessage }}</div>
     <div v-else-if="loading" class="admin-ops-view__state">容量池加载中...</div>
@@ -26,7 +126,7 @@
       </thead>
       <tbody>
         <tr v-if="pools.length === 0">
-          <td colspan="9">暂无容量池</td>
+          <td colspan="9">暂无容量池（当前所有应用均遵循上方全局窗口保持策略）</td>
         </tr>
         <tr v-for="pool in pools" :key="pool.id">
           <td>{{ pool.id }}</td>
@@ -85,9 +185,20 @@ import { onMounted, reactive, ref } from 'vue'
 
 import AdminPoolAttachmentsEditor from '@/modules/admin/components/AdminPoolAttachmentsEditor.vue'
 import { clonePoolAttachments, emptyPoolAttachments } from '@/modules/admin/stores/apps'
-import { createAdminPool, getAdminPoolAttachments, listAdminPools, replaceAdminPoolAttachments, updateAdminPool } from '@/modules/admin/services/api/pools'
+import {
+  createAdminPool,
+  getAdminPoolAttachments,
+  getAdminSessionPolicy,
+  listAdminPools,
+  replaceAdminPoolAttachments,
+  updateAdminPool,
+  updateAdminSessionPolicy,
+} from '@/modules/admin/services/api/pools'
 import type { PoolAttachments } from '@/modules/admin/types/apps'
-import type { AdminPoolPayload, AdminPoolRecord } from '@/modules/admin/types/pools'
+import type { AdminPoolPayload, AdminPoolRecord, AdminSessionPolicyRecord } from '@/modules/admin/types/pools'
+
+const MIN_POLICY_SECONDS = 60
+const MAX_POLICY_SECONDS = 2592000
 
 const pools = ref<AdminPoolRecord[]>([])
 const loading = ref(false)
@@ -97,6 +208,26 @@ const dialogOpen = ref(false)
 const selectedPool = ref<AdminPoolRecord | null>(null)
 const attachmentsLoading = ref(false)
 const attachments = ref<PoolAttachments>(emptyPoolAttachments())
+
+const policyLoading = ref(false)
+const policySaving = ref(false)
+const policyError = ref('')
+const policySuccess = ref('')
+const policyMeta = ref<AdminSessionPolicyRecord>({
+  orphan_idle_timeout_seconds: 0,
+  orphan_stale_timeout_seconds: 0,
+  updated_by: null,
+  updated_at: null,
+})
+
+const policyForm = reactive({
+  idleUnlimited: true,
+  idleValue: 2,
+  idleUnit: 3600,
+  staleUnlimited: true,
+  staleValue: 10,
+  staleUnit: 60,
+})
 
 const form = reactive({
   name: '',
@@ -108,6 +239,99 @@ const form = reactive({
   idle_timeout_seconds: '' as string | number,
   is_active: true,
 })
+
+function splitDuration(seconds: number): { value: number; unit: number } {
+  if (seconds > 0 && seconds % 86400 === 0) return { value: seconds / 86400, unit: 86400 }
+  if (seconds > 0 && seconds % 3600 === 0) return { value: seconds / 3600, unit: 3600 }
+  if (seconds > 0 && seconds % 60 === 0) return { value: seconds / 60, unit: 60 }
+  return { value: Math.max(1, seconds), unit: 1 }
+}
+
+function formatRetention(seconds: number): string {
+  if (!seconds || seconds <= 0) return '永不自动回收'
+  const { value, unit } = splitDuration(seconds)
+  const label = unit === 86400 ? '天' : unit === 3600 ? '小时' : unit === 60 ? '分钟' : '秒'
+  return `${value} ${label}（${seconds}s）`
+}
+
+function applyPolicy(record: AdminSessionPolicyRecord) {
+  policyMeta.value = {
+    orphan_idle_timeout_seconds: Number(record.orphan_idle_timeout_seconds) || 0,
+    orphan_stale_timeout_seconds: Number(record.orphan_stale_timeout_seconds) || 0,
+    updated_by: record.updated_by || null,
+    updated_at: record.updated_at || null,
+  }
+  if (policyMeta.value.orphan_idle_timeout_seconds <= 0) {
+    policyForm.idleUnlimited = true
+  } else {
+    policyForm.idleUnlimited = false
+    const parts = splitDuration(policyMeta.value.orphan_idle_timeout_seconds)
+    policyForm.idleValue = parts.value
+    policyForm.idleUnit = parts.unit
+  }
+  if (policyMeta.value.orphan_stale_timeout_seconds <= 0) {
+    policyForm.staleUnlimited = true
+  } else {
+    policyForm.staleUnlimited = false
+    const parts = splitDuration(policyMeta.value.orphan_stale_timeout_seconds)
+    policyForm.staleValue = parts.value
+    policyForm.staleUnit = parts.unit
+  }
+}
+
+function resolveDurationSeconds(label: string, unlimited: boolean, value: number, unit: number): number {
+  if (unlimited) return 0
+  const numericValue = Number(value)
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
+    throw new Error(`${label}必须大于 0`)
+  }
+  const seconds = Math.round(numericValue * Number(unit))
+  if (seconds < MIN_POLICY_SECONDS || seconds > MAX_POLICY_SECONDS) {
+    throw new Error(`${label}需在 1 分钟（60 秒）到 30 天（2592000 秒）之间`)
+  }
+  return seconds
+}
+
+async function loadSessionPolicy() {
+  policyLoading.value = true
+  policyError.value = ''
+  try {
+    const response = await getAdminSessionPolicy()
+    applyPolicy(response.data)
+  } catch (error) {
+    policyError.value = error instanceof Error ? error.message : '加载窗口保持策略失败'
+  } finally {
+    policyLoading.value = false
+  }
+}
+
+async function submitPolicy() {
+  policyError.value = ''
+  policySuccess.value = ''
+  let idleSeconds = 0
+  let staleSeconds = 0
+  try {
+    idleSeconds = resolveDurationSeconds('空闲自动回收时长', policyForm.idleUnlimited, policyForm.idleValue, policyForm.idleUnit)
+    staleSeconds = resolveDurationSeconds('失联心跳回收时长', policyForm.staleUnlimited, policyForm.staleValue, policyForm.staleUnit)
+  } catch (error) {
+    policyError.value = error instanceof Error ? error.message : '策略参数无效'
+    return
+  }
+
+  policySaving.value = true
+  try {
+    const response = await updateAdminSessionPolicy({
+      orphan_idle_timeout_seconds: idleSeconds,
+      orphan_stale_timeout_seconds: staleSeconds,
+    })
+    applyPolicy(response.data)
+    policySuccess.value = '已保存并立即生效'
+  } catch (error) {
+    policyError.value = error instanceof Error ? error.message : '保存窗口保持策略失败'
+  } finally {
+    policySaving.value = false
+  }
+}
 
 function fillForm(pool: AdminPoolRecord | null) {
   form.name = pool?.name || ''
@@ -197,11 +421,115 @@ async function submitPool() {
 
 onMounted(() => {
   void loadPools()
+  void loadSessionPolicy()
 })
 </script>
 
 <style scoped>
 @import './admin-ops.css';
+
+.admin-policy-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--portal-color-border);
+  border-radius: 18px;
+  background: var(--portal-color-page);
+}
+
+.admin-policy-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-policy-card__header h2,
+.admin-policy-card__header p {
+  margin: 0;
+}
+
+.admin-policy-card__header p {
+  margin-top: 6px;
+  color: var(--portal-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 720px;
+}
+
+.admin-policy-card__badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-policy-card__badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--portal-color-surface);
+  border: 1px solid var(--portal-color-border);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.admin-policy-card__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.admin-policy-card__field {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--portal-color-surface);
+  border: 1px solid var(--portal-color-border);
+}
+
+.admin-policy-card__label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.admin-policy-card__duration {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.admin-policy-card__duration input {
+  width: 120px;
+}
+
+.admin-policy-card__duration select {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: #fff;
+}
+
+.admin-policy-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-policy-card__meta {
+  font-size: 12px;
+  color: var(--portal-color-muted);
+}
+
+.admin-policy-card__success {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 13px;
+}
 
 .admin-pools__dialog {
   position: fixed;
@@ -272,5 +600,12 @@ input {
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   padding: 9px 10px;
+}
+
+@media (max-width: 720px) {
+  .admin-policy-card__grid,
+  .admin-pools__form {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

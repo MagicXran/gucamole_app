@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import logging
 import socket
 from typing import Any, Callable
 
 from backend.database import CONFIG
+
+logger = logging.getLogger(__name__)
 
 
 def build_default_pool_seed_rows(app_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -29,8 +32,13 @@ _monitor_cfg = CONFIG.get("monitor", {})
 class ResourcePoolService:
     LIVE_QUEUE_STATES = ("queued", "ready", "launching")
     OCCUPIED_SESSION_STATUSES = ("active", "reclaim_pending")
+    SESSION_POLICY_IDLE_KEY = "orphan_idle_timeout_seconds"
+    SESSION_POLICY_STALE_KEY = "orphan_stale_timeout_seconds"
+    SESSION_POLICY_MIN_SECONDS = 60
+    SESSION_POLICY_MAX_SECONDS = 2592000
     DEFAULT_STALE_TIMEOUT_SECONDS = int(_monitor_cfg.get("session_timeout_seconds", 120))
-    DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS = max(0, int(_monitor_cfg.get("orphan_idle_timeout_seconds", 3600)))
+    DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS = max(0, int(_monitor_cfg.get("orphan_idle_timeout_seconds", 0)))
+    DEFAULT_ORPHAN_STALE_TIMEOUT_SECONDS = max(0, int(_monitor_cfg.get("orphan_stale_timeout_seconds", 0)))
     DEFAULT_RUNTIME_FAILURE_COOLDOWN_SECONDS = int(_monitor_cfg.get("runtime_failure_cooldown_seconds", 300))
     DEFAULT_RUNTIME_MAX_COOLDOWN_SECONDS = int(_monitor_cfg.get("runtime_failure_max_cooldown_seconds", 1800))
     DEFAULT_RUNTIME_PROBE_TIMEOUT_SECONDS = float(_monitor_cfg.get("runtime_probe_timeout_seconds", 1.5))
@@ -1342,7 +1350,112 @@ class ResourcePoolService:
             {"session_id": session_id, "reason": reason, "ended_at": ended_at, "target_status": target_status},
         )
 
+    @classmethod
+    def _validate_retention_seconds(cls, label: str, value: Any) -> int:
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label}必须是整数秒数") from exc
+        if parsed == 0:
+            return 0
+        if cls.SESSION_POLICY_MIN_SECONDS <= parsed <= cls.SESSION_POLICY_MAX_SECONDS:
+            return parsed
+        raise ValueError(
+            f"{label}需为 0（永不自动回收）或 {cls.SESSION_POLICY_MIN_SECONDS}~{cls.SESSION_POLICY_MAX_SECONDS} 秒（1分钟~30天）"
+        )
+
+    def _default_session_policy(self) -> dict[str, Any]:
+        monitor_cfg = CONFIG.get("monitor", {}) or {}
+        try:
+            idle_default = max(0, int(monitor_cfg.get("orphan_idle_timeout_seconds", self.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS)))
+        except (TypeError, ValueError):
+            idle_default = 0
+        try:
+            stale_default = max(0, int(monitor_cfg.get("orphan_stale_timeout_seconds", self.DEFAULT_ORPHAN_STALE_TIMEOUT_SECONDS)))
+        except (TypeError, ValueError):
+            stale_default = 0
+        return {
+            "orphan_idle_timeout_seconds": idle_default,
+            "orphan_stale_timeout_seconds": stale_default,
+            "updated_by": None,
+            "updated_at": None,
+        }
+
+    def get_session_policy(self, session_db=None) -> dict[str, Any]:
+        target_db = session_db or self._db
+        policy = self._default_session_policy()
+        try:
+            rows = target_db.execute_query(
+                """
+                /* rps:get_session_policy */
+                SELECT setting_key, setting_value, updated_by, updated_at
+                FROM portal_runtime_setting
+                WHERE setting_key IN (%(idle_key)s, %(stale_key)s)
+                """,
+                {
+                    "idle_key": self.SESSION_POLICY_IDLE_KEY,
+                    "stale_key": self.SESSION_POLICY_STALE_KEY,
+                },
+            ) or []
+        except Exception as exc:
+            logger.warning("读取 portal_runtime_setting 失败，回退默认窗口保持策略: %s", exc)
+            return policy
+
+        latest_updated_at = None
+        latest_updated_by = None
+        for row in rows:
+            key = str(row.get("setting_key") or "").strip()
+            if key not in (self.SESSION_POLICY_IDLE_KEY, self.SESSION_POLICY_STALE_KEY):
+                continue
+            try:
+                policy[key] = max(0, int(str(row.get("setting_value") or "0").strip()))
+            except (TypeError, ValueError):
+                logger.warning("忽略非法窗口保持策略配置: %s=%r", key, row.get("setting_value"))
+                continue
+            updated_at = row.get("updated_at")
+            if updated_at is not None and (latest_updated_at is None or str(updated_at) > str(latest_updated_at)):
+                latest_updated_at = updated_at
+                latest_updated_by = row.get("updated_by")
+
+        if latest_updated_at is not None:
+            policy["updated_at"] = str(latest_updated_at)
+        if latest_updated_by is not None:
+            policy["updated_by"] = str(latest_updated_by)
+        return policy
+
+    def update_session_policy(
+        self,
+        *,
+        orphan_idle_timeout_seconds: int,
+        orphan_stale_timeout_seconds: int,
+        updated_by: str,
+    ) -> dict[str, Any]:
+        idle_val = self._validate_retention_seconds("空闲自动回收时长", orphan_idle_timeout_seconds)
+        stale_val = self._validate_retention_seconds("失联心跳回收时长", orphan_stale_timeout_seconds)
+        for key, value in (
+            (self.SESSION_POLICY_IDLE_KEY, idle_val),
+            (self.SESSION_POLICY_STALE_KEY, stale_val),
+        ):
+            self._db.execute_update(
+                """
+                /* rps:upsert_session_policy */
+                INSERT INTO portal_runtime_setting (setting_key, setting_value, updated_by)
+                VALUES (%(setting_key)s, %(setting_value)s, %(updated_by)s)
+                ON DUPLICATE KEY UPDATE
+                    setting_value = VALUES(setting_value),
+                    updated_by = VALUES(updated_by)
+                """,
+                {
+                    "setting_key": key,
+                    "setting_value": str(value),
+                    "updated_by": (updated_by or "")[:100],
+                },
+            )
+        return self.get_session_policy()
+
     def reclaim_stale_sessions(self) -> list[dict[str, Any]]:
+        policy = self.get_session_policy()
+        orphan_stale_timeout = int(policy["orphan_stale_timeout_seconds"])
         rows = self._db.execute_query(
             """
             /* rps:list_stale_sessions */
@@ -1350,12 +1463,23 @@ class ResourcePoolService:
             FROM active_session s
             LEFT JOIN resource_pool p ON p.id = s.pool_id
             WHERE s.status IN ('active', 'reclaim_pending')
-              AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, %(now_ts)s) > COALESCE(p.stale_timeout_seconds, %(fallback_stale_timeout_seconds)s)
+              AND (
+                    (
+                        s.pool_id IS NULL
+                        AND %(fallback_stale_timeout_seconds)s > 0
+                        AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, %(now_ts)s) > %(fallback_stale_timeout_seconds)s
+                    )
+                    OR (
+                        s.pool_id IS NOT NULL
+                        AND COALESCE(p.stale_timeout_seconds, %(fallback_stale_timeout_seconds)s) > 0
+                        AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, %(now_ts)s) > COALESCE(p.stale_timeout_seconds, %(fallback_stale_timeout_seconds)s)
+                    )
+              )
             ORDER BY s.session_id ASC
             """,
             {
                 "now_ts": self._now(),
-                "fallback_stale_timeout_seconds": self.DEFAULT_STALE_TIMEOUT_SECONDS,
+                "fallback_stale_timeout_seconds": orphan_stale_timeout,
             },
         )
         reclaimed: list[dict[str, Any]] = []
@@ -1365,7 +1489,8 @@ class ResourcePoolService:
         return reclaimed
 
     def reclaim_idle_sessions(self) -> list[dict[str, Any]]:
-        orphan_idle_timeout = int(self.DEFAULT_ORPHAN_IDLE_TIMEOUT_SECONDS)
+        policy = self.get_session_policy()
+        orphan_idle_timeout = int(policy["orphan_idle_timeout_seconds"])
         rows = self._db.execute_query(
             """
             /* rps:list_idle_sessions */

@@ -7,9 +7,11 @@ import { useSessionStore } from '@/stores/session'
 vi.mock('@/modules/admin/services/api/pools', () => ({
   createAdminPool: vi.fn(),
   getAdminPoolAttachments: vi.fn(),
+  getAdminSessionPolicy: vi.fn(),
   listAdminPools: vi.fn(),
   replaceAdminPoolAttachments: vi.fn(),
   updateAdminPool: vi.fn(),
+  updateAdminSessionPolicy: vi.fn(),
 }))
 
 const poolsApi = await import('@/modules/admin/services/api/pools')
@@ -18,6 +20,15 @@ describe('AdminPoolsView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    vi.mocked(poolsApi.getAdminSessionPolicy).mockResolvedValue({
+      data: {
+        orphan_idle_timeout_seconds: 0,
+        orphan_stale_timeout_seconds: 0,
+        updated_by: 'migration',
+        updated_at: '2026-12-31 18:40:00',
+      },
+      headers: {},
+    } as never)
   })
 
   it('renders pool rows and updates a resource pool payload', async () => {
@@ -126,5 +137,52 @@ describe('AdminPoolsView', () => {
         ],
       }),
     )
+  })
+
+  it('loads and updates global standalone session policy with validation', async () => {
+    const sessionStore = useSessionStore()
+    sessionStore.$patch({
+      authenticated: true,
+      user: { user_id: 1, username: 'admin', display_name: '管理员', is_admin: true },
+    })
+
+    vi.mocked(poolsApi.listAdminPools).mockResolvedValue({ data: [], headers: {} } as never)
+    vi.mocked(poolsApi.updateAdminSessionPolicy).mockResolvedValue({
+      data: {
+        orphan_idle_timeout_seconds: 7200,
+        orphan_stale_timeout_seconds: 0,
+        updated_by: 'admin',
+        updated_at: '2026-12-31 18:50:00',
+      },
+      headers: {},
+    } as never)
+
+    const { default: AdminPoolsView } = await import('@/modules/admin/views/AdminPoolsView.vue')
+    const wrapper = mount(AdminPoolsView)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="policy-idle-summary"]').text()).toContain('永不自动回收')
+    expect(wrapper.get('[data-testid="policy-stale-summary"]').text()).toContain('永不自动回收')
+
+    await wrapper.get('[data-testid="policy-idle-unlimited"]').setValue(false)
+    await wrapper.get('[data-testid="policy-idle-unit"]').setValue('1')
+    await wrapper.get('[data-testid="policy-idle-value"]').setValue('30')
+    await wrapper.get('[data-testid="policy-save"]').trigger('click')
+    await flushPromises()
+
+    expect(poolsApi.updateAdminSessionPolicy).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="policy-error"]').text()).toContain('60 秒')
+
+    await wrapper.get('[data-testid="policy-idle-unit"]').setValue('3600')
+    await wrapper.get('[data-testid="policy-idle-value"]').setValue('2')
+    await wrapper.get('[data-testid="policy-save"]').trigger('click')
+    await flushPromises()
+
+    expect(poolsApi.updateAdminSessionPolicy).toHaveBeenCalledWith({
+      orphan_idle_timeout_seconds: 7200,
+      orphan_stale_timeout_seconds: 0,
+    })
+    expect(wrapper.get('[data-testid="policy-success"]').text()).toContain('立即生效')
+    expect(wrapper.get('[data-testid="policy-idle-summary"]').text()).toContain('2 小时')
   })
 })

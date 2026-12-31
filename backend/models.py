@@ -741,3 +741,17 @@ class ResourcePoolAdminResponse(BaseModel):
     is_active: bool = True
     active_count: int = 0
     queued_count: int = 0
+
+
+class SessionPolicyUpdateRequest(BaseModel):
+    """更新独立应用（无容量池）窗口保持策略。0 表示永不自动回收；否则需为 60~2592000 秒。"""
+    orphan_idle_timeout_seconds: int
+    orphan_stale_timeout_seconds: int
+
+
+class SessionPolicyResponse(BaseModel):
+    """独立应用（无容量池）窗口保持策略响应"""
+    orphan_idle_timeout_seconds: int
+    orphan_stale_timeout_seconds: int
+    updated_by: Optional[str] = None
+    updated_at: Optional[str] = None

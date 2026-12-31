@@ -182,20 +182,23 @@ def activity(req: ActivityRequest, user: UserInfo = Depends(get_current_user)):
 @admin_monitor_router.get("/overview")
 def monitor_overview(admin: UserInfo = Depends(require_admin)):
     """总览: 每个应用的活跃用户数"""
-    timeout = SESSION_TIMEOUT_SECONDS
+    timeout = int(pool_service.get_session_policy(session_db=db)["orphan_stale_timeout_seconds"])
     # 所有应用 (含无活跃连接的)
     apps = db.execute_query(
         "SELECT id, name, icon FROM remote_app WHERE is_active = 1 ORDER BY id"
     )
 
-    # 活跃会话按 app 分组计数 (查询时兜底: heartbeat 超时的不算)
+    # 活跃会话按 app 分组计数 (查询时兜底: heartbeat 超时的不算; 0 表示不按失联过滤)
     counts = db.execute_query(
         """
         SELECT app_id, COUNT(*) AS cnt
         FROM active_session s
         LEFT JOIN resource_pool p ON p.id = s.pool_id
         WHERE status = 'active'
-          AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          AND (
+              COALESCE(p.stale_timeout_seconds, %(timeout)s) <= 0
+              OR TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          )
         GROUP BY app_id
         """,
         {"timeout": timeout},
@@ -221,7 +224,10 @@ def monitor_overview(admin: UserInfo = Depends(require_admin)):
         FROM active_session s
         LEFT JOIN resource_pool p ON p.id = s.pool_id
         WHERE status = 'active'
-          AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          AND (
+              COALESCE(p.stale_timeout_seconds, %(timeout)s) <= 0
+              OR TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          )
         """,
         {"timeout": timeout},
         fetch_one=True,
@@ -238,7 +244,7 @@ def monitor_overview(admin: UserInfo = Depends(require_admin)):
 @admin_monitor_router.get("/sessions")
 def monitor_sessions(admin: UserInfo = Depends(require_admin)):
     """活跃会话明细"""
-    timeout = SESSION_TIMEOUT_SECONDS
+    timeout = int(pool_service.get_session_policy(session_db=db)["orphan_stale_timeout_seconds"])
 
     rows = db.execute_query(
         """
@@ -250,7 +256,10 @@ def monitor_sessions(admin: UserInfo = Depends(require_admin)):
         JOIN remote_app a ON s.app_id = a.id
         LEFT JOIN resource_pool p ON p.id = s.pool_id
         WHERE s.status = 'active'
-          AND TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          AND (
+              COALESCE(p.stale_timeout_seconds, %(timeout)s) <= 0
+              OR TIMESTAMPDIFF(SECOND, s.last_heartbeat, NOW()) <= COALESCE(p.stale_timeout_seconds, %(timeout)s)
+          )
         ORDER BY s.started_at DESC
         """,
         {"timeout": timeout},

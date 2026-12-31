@@ -16,6 +16,8 @@ from backend.models import (
     ResourcePoolAdminResponse,
     ResourcePoolCreateRequest,
     ResourcePoolUpdateRequest,
+    SessionPolicyResponse,
+    SessionPolicyUpdateRequest,
     UserInfo,
 )
 from backend.resource_pool_service import ResourcePoolService
@@ -23,6 +25,43 @@ from backend.resource_pool_service import ResourcePoolService
 router = APIRouter(prefix="/api/admin/pools", tags=["admin-pools"])
 pool_service = ResourcePoolService(db=db)
 attachment_service = AppAttachmentService(db=db)
+
+
+@router.get("/session-policy", response_model=SessionPolicyResponse)
+def get_session_policy(admin: UserInfo = Depends(require_admin)):
+    _ = admin
+    return pool_service.get_session_policy()
+
+
+@router.put("/session-policy", response_model=SessionPolicyResponse)
+def update_session_policy(
+    req: SessionPolicyUpdateRequest,
+    request: Request,
+    admin: UserInfo = Depends(require_admin),
+):
+    try:
+        policy = pool_service.update_session_policy(
+            orphan_idle_timeout_seconds=req.orphan_idle_timeout_seconds,
+            orphan_stale_timeout_seconds=req.orphan_stale_timeout_seconds,
+            updated_by=admin.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    client_ip = get_client_ip(request)
+    log_action(
+        admin.user_id,
+        admin.username,
+        "admin_update_session_policy",
+        "setting",
+        None,
+        "session_policy",
+        detail={
+            "orphan_idle_timeout_seconds": policy["orphan_idle_timeout_seconds"],
+            "orphan_stale_timeout_seconds": policy["orphan_stale_timeout_seconds"],
+        },
+        ip_address=client_ip,
+    )
+    return policy
 
 
 @router.get("", response_model=list[ResourcePoolAdminResponse])
@@ -53,7 +92,11 @@ def update_pool(
     request: Request,
     admin: UserInfo = Depends(require_admin),
 ):
-    payload = req.model_dump(exclude_none=True)
+    payload = {
+        key: value
+        for key, value in req.model_dump(exclude_unset=True).items()
+        if key == "idle_timeout_seconds" or value is not None
+    }
     try:
         pool = pool_service.update_pool(pool_id=pool_id, payload=payload)
     except ValueError as exc:

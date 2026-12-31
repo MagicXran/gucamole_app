@@ -157,7 +157,7 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       'const frame=document.getElementById("guac-frame");' +
       'const focusGuacamoleFrame=function(){try{frame.focus();if(frame.contentWindow){frame.contentWindow.focus();}}catch(e){}};' +
       'const notifySessionEnd=function(){try{navigator.sendBeacon("/api/monitor/session-end",new Blob([JSON.stringify({session_id:cfg.sessionId})],{type:"application/json"}))}catch(e){}};' +
-      'const stopTimers=function(){window.clearInterval(window.__portalHeartbeatTimer||0);window.clearInterval(window.__portalActivityTimer||0);window.clearInterval(window.__portalDisconnectTimer||0);window.__portalHeartbeatTimer=0;window.__portalActivityTimer=0;window.__portalDisconnectTimer=0;};' +
+      'const stopTimers=function(){window.clearInterval(window.__portalHeartbeatTimer||0);window.clearInterval(window.__portalActivityTimer||0);window.clearInterval(window.__portalDisconnectTimer||0);if(window.__portalHeartbeatWorker){try{window.__portalHeartbeatWorker.terminate();}catch(e){}window.__portalHeartbeatWorker=null;}if(window.__portalHeartbeatWorkerUrl){try{URL.revokeObjectURL(window.__portalHeartbeatWorkerUrl);}catch(e){}window.__portalHeartbeatWorkerUrl="";}window.__portalHeartbeatTimer=0;window.__portalActivityTimer=0;window.__portalDisconnectTimer=0;};' +
       'const showClosedOverlay=function(heading,message,btnText){try{const mask=document.createElement("div");mask.setAttribute("style","position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.88);font:15px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei,sans-serif;color:#fff;padding:24px");const box=document.createElement("div");box.setAttribute("style","max-width:460px;width:100%;padding:28px;border-radius:16px;background:#1e293b;border:1px solid rgba(255,255,255,.14);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)");const title=document.createElement("div");title.setAttribute("style","font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5");title.textContent=heading;const desc=document.createElement("div");desc.setAttribute("style","color:#e2e8f0;margin-bottom:18px");desc.textContent=message;const btn=document.createElement("button");btn.type="button";btn.textContent=btnText;btn.setAttribute("style","padding:9px 20px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer");btn.addEventListener("click",function(){window.close();});box.appendChild(title);box.appendChild(desc);box.appendChild(btn);mask.appendChild(box);document.body.appendChild(mask);}catch(e){}};' +
       'const closePopupWithNotice=function(message){if(window.__portalClosing){return;}window.__portalClosing=true;stopTimers();notifySessionEnd();showClosedOverlay("会话已断开",message||cfg.defaultReclaimMessage,"关闭标签页");};' +
       'const closePopupAfterAppExit=function(){if(window.__portalClosing){return;}window.__portalClosing=true;stopTimers();notifySessionEnd();showClosedOverlay("应用已退出","远程应用已关闭，正在关闭此标签页...","关闭标签页");try{window.close();}catch(e){}};' +
@@ -176,7 +176,7 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();bindIframePasteBridge();},0);' +
       'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();bindIframePasteBridge();},300);' +
       'window.setTimeout(function(){focusGuacamoleFrame();bindIframeActivity();bindIframePasteBridge();},1000);' +
-      'window.__portalHeartbeatTimer=window.setInterval(function(){postMonitor("/api/monitor/heartbeat");},30000);' +
+      'try{const wb=new Blob(["setInterval(function(){postMessage(1)},30000)"],{type:"text/javascript"});window.__portalHeartbeatWorkerUrl=URL.createObjectURL(wb);const wk=new Worker(window.__portalHeartbeatWorkerUrl);window.__portalHeartbeatWorker=wk;wk.onmessage=function(){try{frame.contentWindow.postMessage("keepalive","*");}catch(e){}postMonitor("/api/monitor/heartbeat");};}catch(e){window.__portalHeartbeatTimer=window.setInterval(function(){postMonitor("/api/monitor/heartbeat");},30000);}' +
       'window.__portalActivityTimer=window.setInterval(function(){bindIframeActivity();bindIframePasteBridge();if(document.hasFocus()){activity(true);}},15000);' +
       'window.__portalDisconnectTimer=window.setInterval(function(){bindIframePasteBridge();checkGuacamoleDisconnect();},800);' +
       'window.addEventListener("focus",function(){activity(false);});' +
@@ -185,7 +185,7 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       'document.addEventListener("click",focusGuacamoleFrame,true);' +
       'document.addEventListener("keydown",function(){activity(false);},true);' +
       'import("/js/portal-session-control.js").then(function(mod){control=mod.createPortalSessionControl({onReclaimed:closePopupWithNotice});}).catch(function(){});' +
-      'window.addEventListener("beforeunload",function(){if(!window.__portalClosing&&control.shouldReport()){notifySessionEnd();}});' +
+      'window.addEventListener("beforeunload",function(){stopTimers();if(!window.__portalClosing&&control.shouldReport()){notifySessionEnd();}});' +
       '</script></body></html>',
   )
   popup.document.close()

@@ -80,12 +80,20 @@ def load_config() -> dict:
     monitor_cfg = config.setdefault("monitor", {})
     raw_orphan_idle_timeout = os.environ.get(
         "PORTAL_ORPHAN_IDLE_TIMEOUT_SECONDS",
-        monitor_cfg.get("orphan_idle_timeout_seconds", 3600),
+        monitor_cfg.get("orphan_idle_timeout_seconds", 0),
     )
     try:
         monitor_cfg["orphan_idle_timeout_seconds"] = max(0, int(raw_orphan_idle_timeout))
     except (TypeError, ValueError):
-        monitor_cfg["orphan_idle_timeout_seconds"] = 3600
+        monitor_cfg["orphan_idle_timeout_seconds"] = 0
+    raw_orphan_stale_timeout = os.environ.get(
+        "PORTAL_ORPHAN_STALE_TIMEOUT_SECONDS",
+        monitor_cfg.get("orphan_stale_timeout_seconds", 0),
+    )
+    try:
+        monitor_cfg["orphan_stale_timeout_seconds"] = max(0, int(raw_orphan_stale_timeout))
+    except (TypeError, ValueError):
+        monitor_cfg["orphan_stale_timeout_seconds"] = 0
     launch_policy = config.setdefault("launch_policy", {})
     raw_same_user_same_app_limit = os.environ.get(
         "PORTAL_LAUNCH_SAME_USER_SAME_APP_LIMIT",

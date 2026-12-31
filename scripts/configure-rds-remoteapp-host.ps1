@@ -1,6 +1,8 @@
 param(
     [switch]$Apply,
-    [int]$MaxDisconnectionTimeMs = 60000,
+    [int]$MaxDisconnectionTimeMs = 0,
+    [int]$MaxIdleTimeMs = 0,
+    [int]$MaxConnectionTimeMs = 0,
     [switch]$EnableDriveMappingTask,
     [switch]$EnableAutoMaximize,
     [int]$HideDrivesMask = 0,
@@ -30,12 +32,16 @@ if (-not $Apply) {
 }
 
 Write-Host "=== Applying RDS multi-session & fast-cleanup policies ==="
-New-Item -Path $tsPol -Force | Out-Null
+if (-not (Test-Path $tsPol)) {
+    New-Item -Path $tsPol -Force | Out-Null
+}
 Set-ItemProperty -Path $tsMain -Name fSingleSessionPerUser    -Type DWord -Value 0
 Set-ItemProperty -Path $tsPol  -Name fSingleSessionPerUser    -Type DWord -Value 0
 Set-ItemProperty -Path $tsPol  -Name RemoteAppLogoffTimeLimit -Type DWord -Value 0
+Set-ItemProperty -Path $tsPol  -Name MaxIdleTime              -Type DWord -Value $MaxIdleTimeMs
+Set-ItemProperty -Path $tsPol  -Name MaxConnectionTime        -Type DWord -Value $MaxConnectionTimeMs
 Set-ItemProperty -Path $tsPol  -Name MaxDisconnectionTime     -Type DWord -Value $MaxDisconnectionTimeMs
-Set-ItemProperty -Path $tsPol  -Name fResetBroken             -Type DWord -Value 1
+Set-ItemProperty -Path $tsPol  -Name fResetBroken             -Type DWord -Value $(if ($MaxDisconnectionTimeMs -gt 0) { 1 } else { 0 })
 
 # Prevent RemoteApp modal dialogs from blinking continuously on focus loss (0 = infinite in Windows!)
 $userHives = Get-ChildItem "Registry::HKEY_USERS" | Where-Object { $_.PSChildName -match "^S-1-5-21-" -and $_.PSChildName -notmatch "_Classes$" }
@@ -185,6 +191,6 @@ while ($true) {
 
 Write-Host "=== Verified RDS state on $env:COMPUTERNAME ==="
 Get-ItemProperty $tsMain | Select-Object fSingleSessionPerUser | Format-List
-Get-ItemProperty $tsPol  | Select-Object fSingleSessionPerUser, RemoteAppLogoffTimeLimit, MaxDisconnectionTime, fResetBroken | Format-List
+Get-ItemProperty $tsPol  | Select-Object fSingleSessionPerUser, RemoteAppLogoffTimeLimit, MaxIdleTime, MaxConnectionTime, MaxDisconnectionTime, fResetBroken | Format-List
 Get-ItemProperty $expPol -ErrorAction SilentlyContinue | Select-Object NoDrives | Format-List
 Get-ItemProperty $sysPol -ErrorAction SilentlyContinue | Select-Object EnableLinkedConnections | Format-List

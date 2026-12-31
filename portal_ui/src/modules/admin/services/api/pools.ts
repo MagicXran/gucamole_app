@@ -1,7 +1,12 @@
 import http from '@/services/http'
 
 import type { PoolAttachments } from '@/modules/admin/types/apps'
-import type { AdminPoolPayload, AdminPoolRecord } from '@/modules/admin/types/pools'
+import type {
+  AdminPoolPayload,
+  AdminPoolRecord,
+  AdminSessionPolicyPayload,
+  AdminSessionPolicyRecord,
+} from '@/modules/admin/types/pools'
 
 export function listAdminPools() {
   return http.get<AdminPoolRecord[]>('/api/admin/pools')
@@ -21,4 +26,12 @@ export function getAdminPoolAttachments(poolId: number) {
 
 export function replaceAdminPoolAttachments(poolId: number, payload: PoolAttachments) {
   return http.put<PoolAttachments>(`/api/admin/pools/${poolId}/attachments`, payload)
+}
+
+export function getAdminSessionPolicy() {
+  return http.get<AdminSessionPolicyRecord>('/api/admin/pools/session-policy')
+}
+
+export function updateAdminSessionPolicy(payload: AdminSessionPolicyPayload) {
+  return http.put<AdminSessionPolicyRecord>('/api/admin/pools/session-policy', payload)
 }

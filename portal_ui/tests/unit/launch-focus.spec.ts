@@ -58,6 +58,9 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('stopImmediatePropagation()')
     expect(html).toContain('writer.onack=onAck')
     expect(html).toContain('code==="KeyV"')
+    expect(html).toContain('new Worker(window.__portalHeartbeatWorkerUrl)')
+    expect(html).toContain('postMonitor("/api/monitor/heartbeat")')
+    expect(html).toContain('window.__portalHeartbeatWorker.terminate()')
     expect(html).not.toContain('__portal-paste-helper')
   })
 

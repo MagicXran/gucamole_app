@@ -22,3 +22,15 @@ export type AdminPoolPayload = {
   idle_timeout_seconds: number | null
   is_active: boolean
 }
+
+export type AdminSessionPolicyRecord = {
+  orphan_idle_timeout_seconds: number
+  orphan_stale_timeout_seconds: number
+  updated_by?: string | null
+  updated_at?: string | null
+}
+
+export type AdminSessionPolicyPayload = {
+  orphan_idle_timeout_seconds: number
+  orphan_stale_timeout_seconds: number
+}

@@ -83,3 +83,11 @@ def test_root_and_admin_redirect_to_portal_when_portal_build_missing(tmp_path, m
     response = _request(app_module.app, "GET", "/admin.html")
     assert response.status_code in (302, 307)
     assert response.headers["location"] == "/portal/admin/apps"
+
+    response = _request(app_module.app, "GET", "/login.html")
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/portal/login"
+
+    response = _request(app_module.app, "GET", "/viewer.html?path=Output/demo.vtu")
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/portal/viewer?path=Output%2Fdemo.vtu"

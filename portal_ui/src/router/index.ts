@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw
 import { getActivePinia } from 'pinia'
 
 import { adminRoutes } from '@/modules/admin/routes'
+import LoginView from '@/modules/auth/views/LoginView.vue'
 import { computeRoutes } from '@/modules/compute/routes'
 import { caseRoutes } from '@/modules/cases/routes'
 import { myRoutes } from '@/modules/my/routes'
@@ -11,6 +12,15 @@ import { useNavigationStore } from '@/stores/navigation'
 import { useSessionStore } from '@/stores/session'
 
 export const appRoutes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    component: LoginView,
+    meta: { public: true },
+  },
+  {
+    path: '/viewer',
+    component: () => import('@/modules/viewer/views/ViewerView.vue'),
+  },
   {
     path: '/',
     component: PortalShell,
@@ -26,6 +36,30 @@ export function createPortalRouter(history: RouterHistory = createWebHistory(imp
 
   router.beforeEach((to) => {
     const activePinia = getActivePinia()
+
+    if (to.meta.public) {
+      if (to.path === '/login' && activePinia) {
+        const sessionStore = useSessionStore(activePinia)
+        if (sessionStore.authenticated) {
+          const navigationStore = useNavigationStore(activePinia)
+          return {
+            path: navigationStore.defaultPath || '/compute/commercial',
+            replace: true,
+          }
+        }
+      }
+      return true
+    }
+
+    if (activePinia) {
+      const sessionStore = useSessionStore(activePinia)
+      if (sessionStore.bootstrapLoaded && !sessionStore.authenticated) {
+        return {
+          path: '/login',
+          replace: true,
+        }
+      }
+    }
 
     if (to.matched.some((record) => record.meta.requiresAdmin)) {
       if (!activePinia) {

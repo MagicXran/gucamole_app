@@ -88,12 +88,8 @@ backend/
   audit.py            # 审计日志写入
   models.py           # Pydantic 模型
 
-portal_ui/            # 主线前端: Vue 3 + TypeScript + Pinia + Vite (构建输出至 frontend/portal/)
-frontend/             # 遗留静态页 (仅 login.html 和 viewer.html 仍在用，其余已冻结待下线)
-  login.html          # 登录页 (仍在使用)
-  viewer.html         # VTK.js 3D 查看器 (仍在使用)
-  index.html          # 旧主页 (已重定向至 /portal)
-  admin.html          # 旧管理后台 (已重定向至 /portal/admin/apps)
+portal_ui/            # 唯一前端: Vue 3 + TypeScript + Pinia + Vite (构建输出至 frontend/portal/，含 /portal/login 与懒加载 /portal/viewer)
+                      # 旧 frontend/*.html、frontend/js/、frontend/css/ 与根目录旧 docker-compose.yml 已全部下线删除
 
 config/config.json    # 主配置 (DB/API/Guacamole/Auth/Monitor/FileTransfer)
 deploy/               # Docker 部署: compose + Dockerfile + Nginx + initdb

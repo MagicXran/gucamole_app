@@ -61,9 +61,8 @@ Do not assume the root `docker-compose.yml` is current. It is an older, smaller 
 
 ### Frontend
 
-- `portal_ui/`: **canonical** Vue 3 + TypeScript + Pinia + Vite frontend (built to `frontend/portal/` by `deploy/portal.Dockerfile`).
-- `frontend/login.html` and `frontend/viewer.html` (`frontend/js/viewer.bundle.js`): **still live** until migrated into `portal_ui/`.
-- `frontend/index.html`, `frontend/admin.html`, and remaining legacy static JS: **frozen/deprecated** (`/`, `/index.html`, `/admin.html` redirect to `/portal` in `backend/app.py`; do not add new features here).
+- `portal_ui/`: **sole** Vue 3 + TypeScript + Pinia + Vite frontend (built to `frontend/portal/` by `deploy/portal.Dockerfile`), including `/portal/login` (`LoginView.vue`) and lazy-loaded `/portal/viewer` (`ViewerView.vue` + `@kitware/vtk.js`).
+- Legacy static pages (`frontend/index.html`, `frontend/login.html`, `frontend/admin.html`, `frontend/viewer.html`, `frontend/css/`, `frontend/js/`) and root `docker-compose.yml` have been retired; `/`, `/index.html`, `/admin.html`, `/login.html`, and `/viewer.html` redirect cleanly to `/portal/*` in `backend/app.py`.
 
 ### Deploy / Infra
 
@@ -167,8 +166,8 @@ Seed dev users from init SQL:
 Verified on 2026-12-31:
 
 - `.\.venv\Scripts\python.exe -m pytest tests/ -q --tb=short` passes **203/203** (including `tests/test_file_router.py`, which is now a working pytest module with 40/40 tests passing).
-- `npm --prefix portal_ui run typecheck` and `npm --prefix portal_ui test` run the Vue 3 suite (`37` files, `112+` tests).
-- `node --test tests/test_*.mjs` covers the 14 standalone Node contract tests (excluding `test_portal_e2e.mjs` and `test_viewer_dataset_api.mjs`).
+- `npm --prefix portal_ui run typecheck`, `npm --prefix portal_ui test` (`40` files, `122` tests), and `npm --prefix portal_ui run build` (lazy-splits `ViewerView` + VTK.js).
+- `node --test tests/test_backup_env_aliases.mjs tests/test_deploy_env_aliases.mjs tests/test_portal_dockerfile_build.mjs` covers the 3 active standalone Node deploy/Docker contract tests (`22/22`).
 - `deploy/docker-compose.yml` requires `PORTAL_JWT_SECRET` explicitly (no hardcoded fallback); verified by `tests/test_deploy_env_aliases.mjs`.
 - `scripts/verify_portal_schema.py` checks `portal_runtime_setting` alongside the rest of the required schema.
 

@@ -1,3 +1,4 @@
+import { setActivePinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,6 +9,7 @@ import { createPortalRouter } from '@/router'
 
 describe('portal app bootstrap', () => {
   beforeEach(() => {
+    setActivePinia(undefined)
     localStorage.clear()
     vi.restoreAllMocks()
     vi.spyOn(computeApi, 'listRemoteApps').mockResolvedValue({
@@ -136,5 +138,29 @@ describe('portal app bootstrap', () => {
 
     expect(result).toBeNull()
     expect(redirectToLogin).toHaveBeenCalledTimes(1)
+  })
+
+  it('mounts LoginView without redirecting when already on /login', async () => {
+    const redirectToLogin = vi.fn()
+    vi.spyOn(sessionApi, 'getSessionBootstrap').mockResolvedValue({
+      data: {
+        authenticated: false,
+        auth_source: 'anonymous',
+        user: null,
+        capabilities: [],
+        menu_tree: [],
+        org_context: {},
+      },
+      headers: {},
+    } as never)
+
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/login')
+    await router.isReady()
+
+    const result = await bootstrapPortalApp(router, redirectToLogin)
+
+    expect(result).not.toBeNull()
+    expect(redirectToLogin).not.toHaveBeenCalled()
   })
 })

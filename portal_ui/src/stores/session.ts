@@ -49,6 +49,18 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  function clearSession() {
+    authenticated.value = false
+    authSource.value = 'anonymous'
+    user.value = null
+    capabilities.value = []
+    menuTree.value = []
+    orgContext.value = {}
+    bootstrapError.value = ''
+    localStorage.removeItem(PORTAL_TOKEN_KEY)
+    localStorage.removeItem(PORTAL_USER_KEY)
+  }
+
   return {
     authenticated,
     authSource,
@@ -59,5 +71,6 @@ export const useSessionStore = defineStore('session', () => {
     bootstrapLoaded,
     bootstrapError,
     bootstrap,
+    clearSession,
   }
 })

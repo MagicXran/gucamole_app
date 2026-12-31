@@ -9,6 +9,7 @@ import importlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
+from urllib.parse import quote
 
 # 确保项目根目录在 sys.path 中（支持 python backend/app.py 直接运行）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -163,10 +164,14 @@ def admin_redirect():
     return RedirectResponse(url="/portal/admin/apps", status_code=307)
 
 
+def login_redirect():
+    return RedirectResponse(url="/portal/login", status_code=307)
+
+
 def viewer_entry(request: Request):
-    viewer_path = _frontend_root() / "viewer.html"
-    if request.query_params.get("path", "").strip():
-        return FileResponse(str(viewer_path))
+    path = request.query_params.get("path", "").strip()
+    if path:
+        return RedirectResponse(url=f"/portal/viewer?path={quote(path, safe='')}", status_code=307)
     return RedirectResponse(url="/portal/my/workspace", status_code=307)
 
 
@@ -176,6 +181,7 @@ def _register_core_routes(app: FastAPI):
     app.add_api_route("/", root_redirect, methods=["GET"], include_in_schema=False)
     app.add_api_route("/index.html", index_redirect, methods=["GET"], include_in_schema=False)
     app.add_api_route("/admin.html", admin_redirect, methods=["GET"], include_in_schema=False)
+    app.add_api_route("/login.html", login_redirect, methods=["GET"], include_in_schema=False)
     app.add_api_route("/viewer.html", viewer_entry, methods=["GET"], include_in_schema=False)
 
 
@@ -196,10 +202,6 @@ def _mount_portal_frontend(app: FastAPI):
         app.add_api_route("/portal", portal_ui_index, methods=["GET"], include_in_schema=False)
         app.add_api_route("/portal/", portal_ui_index, methods=["GET"], include_in_schema=False)
         app.add_api_route("/portal/{full_path:path}", portal_ui_index, methods=["GET"], include_in_schema=False)
-
-    frontend_path = _frontend_root()
-    if frontend_path.exists():
-        app.mount("/", StaticFiles(directory=str(frontend_path), html=True), name="frontend")
 
 
 def create_app() -> FastAPI:

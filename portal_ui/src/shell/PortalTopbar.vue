@@ -17,27 +17,28 @@
       </button>
       <a class="topbar__link" href="/portal/my/workspace">结果中心</a>
       <div class="topbar__user">{{ displayName }}</div>
-      <form action="/login.html" method="get">
-        <button class="topbar__logout" type="submit" data-testid="portal-logout" @click="logout">退出</button>
-      </form>
+      <button class="topbar__logout" type="button" data-testid="portal-logout" @click="logout">退出</button>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 
-import { PORTAL_TOKEN_KEY, PORTAL_USER_KEY } from '@/constants/auth'
 import { useOnboardingGuide } from '@/shell/useOnboardingGuide'
 import { useSessionStore } from '@/stores/session'
 
+const router = useRouter()
 const sessionStore = useSessionStore()
 const { hasSeen, openGuide } = useOnboardingGuide()
 const displayName = computed(() => sessionStore.user?.display_name || sessionStore.user?.username || '未登录')
 
-function logout() {
-  localStorage.removeItem(PORTAL_TOKEN_KEY)
-  localStorage.removeItem(PORTAL_USER_KEY)
+async function logout() {
+  sessionStore.clearSession()
+  if (router) {
+    await router.replace('/login')
+  }
 }
 </script>
 

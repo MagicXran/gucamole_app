@@ -256,7 +256,7 @@ function handleViewEntry(item: WorkspaceFileItem) {
     return
   }
   const fullPath = joinPath(workspace.currentPath, item.name)
-  window.open(`/viewer.html?path=${encodeURIComponent(fullPath)}`, '_blank', 'noopener')
+  window.open(`/portal/viewer?path=${encodeURIComponent(fullPath)}`, '_blank', 'noopener')
 }
 
 async function handleMoveEntry(payload: MoveEntryPayload) {

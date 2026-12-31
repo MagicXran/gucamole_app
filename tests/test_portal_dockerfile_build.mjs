@@ -9,12 +9,15 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
 const dockerfilePath = path.join(repoRoot, 'deploy', 'portal.Dockerfile');
 
-test('portal docker image rebuilds viewer bundle from source', () => {
+test('portal docker image builds Vue portal_ui without legacy frontend copy', () => {
   const dockerfile = fs.readFileSync(dockerfilePath, 'utf8');
 
-  assert.match(dockerfile, /COPY package\.json package-lock\.json \.\//);
-  assert.match(dockerfile, /npm ci/);
-  assert.match(dockerfile, /npm run build:viewer/);
+  assert.match(dockerfile, /COPY portal_ui\/package\.json portal_ui\/package-lock\.json \.\/portal_ui\//);
+  assert.match(dockerfile, /npm --prefix portal_ui ci/);
+  assert.match(dockerfile, /npm --prefix portal_ui run build/);
+  assert.match(dockerfile, /COPY --from=portal-builder \/app\/frontend\/portal \.\/frontend\/portal/);
+  assert.doesNotMatch(dockerfile, /COPY frontend\/ \.\/frontend\//);
+  assert.doesNotMatch(dockerfile, /npm run build:viewer/);
 });
 
 test('portal docker image starts backend via python entrypoint', () => {

@@ -179,12 +179,12 @@ DELETE FROM token_cache WHERE username='portal_u2';
 }
 
 async function login(page, username, password) {
-  await page.goto(`${BASE_URL}/login.html`, { waitUntil: 'networkidle' });
-  await page.fill('#username', username);
-  await page.fill('#password', password);
+  await page.goto(`${BASE_URL}/portal/login`, { waitUntil: 'networkidle' });
+  await page.fill('[data-testid="login-username"]', username);
+  await page.fill('[data-testid="login-password"]', password);
   await Promise.all([
-    page.waitForURL((url) => !url.toString().includes('/login.html'), { timeout: 15000 }),
-    page.click('button[type=submit]'),
+    page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 15000 }),
+    page.click('[data-testid="login-submit"]'),
   ]);
 }
 
@@ -237,7 +237,7 @@ async function main() {
       hasViewButton: await adminPage.locator('button', { hasText: '查看' }).count(),
     };
 
-    await adminPage.goto(`${BASE_URL}/viewer.html?path=_e2e_viewer/sample.vtu`, { waitUntil: 'networkidle' });
+    await adminPage.goto(`${BASE_URL}/portal/viewer?path=_e2e_viewer/sample.vtu`, { waitUntil: 'networkidle' });
     await adminPage.waitForTimeout(4000);
     const viewer = {
       datasetPath: await adminPage.locator('#dataset-path').innerText(),
@@ -258,7 +258,7 @@ async function main() {
     await popupCalc.waitForTimeout(4000);
 
     adminPage.on('dialog', async (dialog) => { await dialog.accept(); });
-    await adminPage.goto(`${BASE_URL}/admin.html`, { waitUntil: 'networkidle' });
+    await adminPage.goto(`${BASE_URL}/portal/admin/apps`, { waitUntil: 'networkidle' });
     await adminPage.waitForTimeout(2500);
     await adminPage.click('[data-tab="pools"]');
     await adminPage.waitForTimeout(1500);

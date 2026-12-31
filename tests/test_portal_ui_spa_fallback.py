@@ -103,6 +103,15 @@ def test_admin_html_redirects_to_vue_admin_workbench():
     assert response.headers["location"] == "/portal/admin/apps"
 
 
+def test_login_html_redirects_to_vue_login():
+    _require_portal_build()
+
+    response = _request("GET", "/login.html")
+
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/portal/login"
+
+
 def test_viewer_html_redirects_to_workspace_when_no_path():
     _require_portal_build()
 
@@ -112,10 +121,10 @@ def test_viewer_html_redirects_to_workspace_when_no_path():
     assert response.headers["location"] == "/portal/my/workspace"
 
 
-def test_viewer_html_still_serves_legacy_viewer_when_path_present():
+def test_viewer_html_redirects_to_vue_viewer_when_path_present():
     _require_portal_build()
 
     response = _request("GET", "/viewer.html?path=Output/demo.vtu")
 
-    assert response.status_code == 200
-    assert "3D 仿真查看器 - VTK.js" in response.text
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/portal/viewer?path=Output%2Fdemo.vtu"

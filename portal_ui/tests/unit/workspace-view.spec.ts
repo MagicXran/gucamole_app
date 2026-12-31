@@ -226,7 +226,7 @@ describe('WorkspaceView', () => {
     expect(window.open).toHaveBeenCalledWith('/api/files/download?_token=download-token', '_blank', 'noopener')
 
     await wrapper.get('[data-testid="view"]').trigger('click')
-    expect(window.open).toHaveBeenCalledWith('/viewer.html?path=workspace%2Fmesh.vtu', '_blank', 'noopener')
+    expect(window.open).toHaveBeenCalledWith('/portal/viewer?path=workspace%2Fmesh.vtu', '_blank', 'noopener')
 
     await wrapper.get('[data-testid="upload"]').trigger('click')
     await flushPromises()

@@ -63,6 +63,7 @@ def test_verify_schema_reports_missing_tables_and_columns():
 
     assert "missing table: resource_pool" in problems
     assert "missing table: launch_queue" in problems
+    assert "missing table: portal_runtime_setting" in problems
     assert "missing table: worker_group" in problems
     assert "missing table: worker_node" in problems
     assert "missing table: remote_app_health" in problems
@@ -87,6 +88,7 @@ def test_verify_schema_reports_missing_tables_and_columns():
     assert "missing column: portal_user.department" in problems
     assert "missing column: active_session.pool_id" in problems
     assert "missing column: active_session.reclaim_reason" in problems
+    assert "missing column: portal_runtime_setting.setting_value" in problems
     assert "missing column: launch_queue.request_mode" in problems
     assert "missing column: launch_queue.platform_task_id" in problems
     assert "missing column: app_attachment.attachment_kind" in problems

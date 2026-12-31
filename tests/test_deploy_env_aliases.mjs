@@ -65,6 +65,7 @@ test('public portal URL can differ from the Docker bind port', () => {
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /host_ip: 127\.0\.0\.1/);
@@ -104,6 +105,7 @@ test('legacy root env aliases still resolve compose secrets', () => {
     'GUAC_DB_ROOT_PASSWORD=xran',
     'GUAC_DB_PASSWORD=xran',
     'GUACAMOLE_JSON_SECRET_KEY=4c0b569e4c96df157eee1b65dd0e4d41',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /MYSQL_DATABASE: guacamole_db/);
@@ -125,6 +127,7 @@ test('canonical env names still work too', () => {
     'MYSQL_USER=guacamole_user',
     'MYSQL_DATABASE=guacamole_db',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /MYSQL_ROOT_PASSWORD: abcd/);
@@ -142,6 +145,7 @@ test('instance id drives compose project name without fixed container names or v
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /^name: portal-feature-a$/m);
@@ -160,6 +164,7 @@ test('compose accepts server bind mounts for mysql data and drive mounts', () =>
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
     'MYSQL_DATA_SOURCE=/srv/portal-a/mysql',
     'GUAC_DRIVE_SOURCE=/srv/portal-a/drive',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /source: \/srv\/portal-a\/mysql/);
@@ -176,6 +181,7 @@ test('compose keeps the development MySQL host port fixed by default', () => {
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /published: "33060"/);
@@ -190,6 +196,7 @@ test('compose still supports an explicit MySQL host port when requested', () => 
     'MYSQL_PASSWORD=efgh',
     'MYSQL_HOST_PORT=33160',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /published: "33160"/);
@@ -204,6 +211,7 @@ test('compose supports binding portal port to a specific host IP', () => {
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /host_ip: 192\.168\.56\.25/);
@@ -219,6 +227,7 @@ test('guacd uses LOG_LEVEL and avoids deprecated GUACD_LOG_LEVEL env', () => {
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /LOG_LEVEL: info/);
@@ -234,6 +243,7 @@ test('debug compose does not override external nginx binding', () => {
     'MYSQL_ROOT_PASSWORD=abcd',
     'MYSQL_PASSWORD=efgh',
     'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+    'PORTAL_JWT_SECRET=test-jwt-secret-value',
   ].join('\n'));
 
   assert.match(rendered, /host_ip: 192\.168\.56\.25/);
@@ -249,4 +259,15 @@ test('portal e2e script avoids fixed container identities', () => {
   assert.match(e2eSource, /['"]compose['"]/);
   assert.match(e2eSource, /['"]guac-sql['"]/);
   assert.match(e2eSource, /['"]portal-backend['"]/);
+});
+
+test('compose refuses to render without PORTAL_JWT_SECRET', () => {
+  assert.throws(() => renderConfig([
+    'TZ=Asia/Shanghai',
+    'PORTAL_PORT=8880',
+    'PORTAL_INSTANCE_ID=portal-missing-jwt',
+    'MYSQL_ROOT_PASSWORD=abcd',
+    'MYSQL_PASSWORD=efgh',
+    'JSON_SECRET_KEY=00112233445566778899aabbccddeeff',
+  ].join('\n')), /PORTAL_JWT_SECRET must be set/);
 });

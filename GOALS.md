@@ -23,8 +23,8 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
 ### G3 — 安全边界 Fail-Closed 与“一般访问限制”真实可证
 
 - **Metric:** 安全与权限负向回归通过率（%）、仓库及部署配置中的明文/默认密钥风险项数（处）、以及文档/验收报告误将共享 Windows 账号称为“硬隔离”的违规条数（处）。
-- **Baseline:** 2026-12-31 实测：本地安全回归全绿；`deploy/docker-compose.yml` 中 `PORTAL_JWT_SECRET` 硬编码 fallback 已从 `1` 处清零为 `0`（由 `tests/test_deploy_env_aliases.mjs` `14/14` 验证）；远程 `http://10.0.9.93:8880` 实机验证普通临时账号访问 `/api/admin/users` 与 `/api/admin/pools/session-policy` 均返回 `403`、用户 B 看不到用户 A 上传文件且 `../portal_u18` 穿越返回 `400`、删除临时账号后旧 JWT 立即返回 `401`（`auth_version` 实机生效）、IP 登录限流（5 次/分钟）实机触发 `429`；仓库根目录仍存在 `1` 个未跟踪 `password.txt`（122 字节，未读取、未提交）；`deploy/docker-compose.yml` 保持 `BAN_ENABLED: "false"` 且 `guac-web` 未挂载 `/drive`。
-- **Target:** 生产发布前根目录明文凭据文件（`password.txt`）经人工核实后清零（`0` 处）；受限模式防完整桌面回退、`admin_desktop` SQL/ACL 过滤、`auth_version` 作废、可信代理 IP Fail-Closed 与 VSCode 白名单拒绝 `*` 的负向测试保持 `100%` 通过；新增文档与验收结论中虚假“硬隔离”表述保持 `0` 处（`P5`）。
+- **Baseline:** 2026-12-31 实测：本地安全回归全绿；`deploy/docker-compose.yml` 中 `PORTAL_JWT_SECRET` 硬编码 fallback 已从 `1` 处清零为 `0`（由 `tests/test_deploy_env_aliases.mjs` `14/14` 验证）；根目录未跟踪明文凭据文件 `password.txt` 已从 `1` 处清零为 `0`；远程 `http://10.0.9.93:8880` 实机验证普通临时账号访问 `/api/admin/users` 与 `/api/admin/pools/session-policy` 均返回 `403`、用户 B 看不到用户 A 上传文件且 `../portal_u18` 穿越返回 `400`、删除临时账号后旧 JWT 立即返回 `401`（`auth_version` 实机生效）、IP 登录限流（5 次/分钟）实机触发 `429`；`deploy/docker-compose.yml` 保持 `BAN_ENABLED: "false"` 且 `guac-web` 未挂载 `/drive`。
+- **Target:** 持续保持根目录明文凭据文件与 `PORTAL_JWT_SECRET` 硬编码 fallback 为 `0` 处；受限模式防完整桌面回退、`admin_desktop` SQL/ACL 过滤、`auth_version` 作废、可信代理 IP Fail-Closed 与 VSCode 白名单拒绝 `*` 的负向测试保持 `100%` 通过；新增文档与验收结论中虚假“硬隔离”表述保持 `0` 处（`P5`）。
 - **Guardrail:** 遵守 `P7`（选项 B），不得在 `backend/router.py` 重新强制覆盖关闭 `restricted_remoteapp` 的按应用剪贴板开关；不得将 `FORWARDED_ALLOW_IPS` 放宽为 `*`、不得开启 `BAN_ENABLED=true`、不得允许策略白名单使用 `*` 或任意本地根目录；`EnableLinkedConnections=1` 的 UAC 盘符可见性权衡必须在主机基线文档中持续明示（`P6`）。
 - **Method:** `.\.venv\Scripts\python.exe -m pytest tests/test_auth_version_and_proxy_ip.py tests/test_router_drive_transfer_policy.py tests/test_vscode_policy_service.py tests/test_identity_access_menu.py -q`；`git status -sb` 核查无未跟踪明文凭据文件；`Select-String -Path deploy\docker-compose.yml -Pattern 'PORTAL_JWT_SECRET|BAN_ENABLED|guacd_drive'` 核查默认值与挂载边界；审阅对外/验收文档确认仅使用“一般访问限制”。
 
@@ -108,6 +108,6 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
      them; they are the evidence the system works. -->
 
 - 2026-12-31 — `G2` 单用例提速子目标达成：`admin-vscode-policies-view.spec.ts` 由 `3425ms`（并发曾超时 `5000ms`）降至 `291ms`（目标 `< 2500ms`）。
-- 2026-12-31 — `G3` 部署密钥去默认回退达成：`deploy/docker-compose.yml` 硬编码 `PORTAL_JWT_SECRET` fallback 由 `1` 降至 `0`（目标 `0`，`test_deploy_env_aliases.mjs` `14/14` 通过）。
+- 2026-12-31 — `G3` 部署密钥去默认回退与根目录明文凭据清理达成：`deploy/docker-compose.yml` 硬编码 `PORTAL_JWT_SECRET` fallback `1 → 0`（`test_deploy_env_aliases.mjs` `14/14` 通过），根目录未跟踪 `password.txt` 清理 `1 → 0`。
 - 2026-12-31 — `G4` 遗留前端与旧根目录 compose 下线达成：`frontend/` 非 `portal/` 文件 `28 → 0`、粘贴桥接 `2 → 1`、`portal_ui` 旧引用 `1 → 0`、根目录旧 `docker-compose.yml` 删除（`2 → 1`），`portal_ui` 主入口 `435.4 KB` ≤ `494 KB`。
 - 2026-12-31 — `G5` 远程发布与新版全链路冒烟达成：部署至 `10.0.9.93:8880`（`20261231-2258-vue-login-viewer`），`/health/ready` 200（`problem_count=0`），Vue `/portal/login` 与懒加载 `/portal/viewer`（真实 `.vtp` 渲染）及双标签 RemoteApp（`lsrun` `3.90s`、`ElmerGUI` `3.69s`，零旧 JS 请求、零控制台报错）全绿通过。

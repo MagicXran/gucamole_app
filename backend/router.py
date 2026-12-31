@@ -19,13 +19,14 @@ from backend.models import (
 )
 from backend.guacamole_crypto import GuacamoleCrypto
 from backend.guacamole_service import GuacamoleService
-from backend.resource_pool_service import ResourcePoolService
-from backend.vscode_policy_service import (
-    VscodePolicyError,
-    build_vscode_arguments,
-    profile_from_row,
-    validate_restricted_arguments,
+from backend.launch_strategies import (
+    AUTO_LEGACY_REMOTE_APP_DIRS,
+    LaunchContext,
+    launch_policy_registry,
+    resolve_transfer_policy as _resolve_transfer_policy,
 )
+from backend.resource_pool_service import ResourcePoolService
+from backend.vscode_policy_service import VscodePolicyError
 from backend.auth import get_current_user
 from backend.audit import log_action
 from backend.request_utils import get_client_ip
@@ -33,12 +34,7 @@ from backend.request_utils import get_client_ip
 logger = logging.getLogger(__name__)
 
 _RDP_LABEL_BAD_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
-_AUTO_REMOTE_APP_DIRS = {
-    r"\\tsclient\GuacDrive",
-    r"\\tsclient\用户数据目录",
-    r"\\tsclient\UserFiles",
-    r"\\tsclient\用户空间",
-}
+_AUTO_REMOTE_APP_DIRS = set(AUTO_LEGACY_REMOTE_APP_DIRS)
 _CLIENT_NAME_MAX_LENGTH = 31
 _DRIVE_NAME_MAX_LENGTH = 64
 _DEFAULT_CLIENT_NAME = "Workspace"
@@ -60,21 +56,6 @@ guac_service = GuacamoleService(
     db=db,
 )
 pool_service = ResourcePoolService(db=db)
-
-
-def _resolve_transfer_policy(override_value, global_value: bool) -> bool:
-    """解析 tri-state 传输策略：NULL=继承, 1=禁用, 0=允许。"""
-    if override_value is None:
-        return bool(global_value)
-    if isinstance(override_value, str):
-        value = override_value.strip().lower()
-        if value in ("", "null", "none"):
-            return bool(global_value)
-        if value in ("1", "true"):
-            return True
-        if value in ("0", "false"):
-            return False
-    return bool(override_value)
 
 
 def _build_compatible_rdp_label(
@@ -180,49 +161,18 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
         user_drive_path = f"{drive_base}/portal_u{user_id}" if drive_enabled else ""
         try:
             security_mode = str(app.get("security_mode") or "restricted_remoteapp")
-            remote_app = str(app.get("remote_app") or "").strip()
-            remote_app_dir = str(app.get("remote_app_dir") or "").strip()
-            remote_app_args = str(app.get("remote_app_args") or "")
-            if security_mode in {"restricted_remoteapp", "restricted_vscode"} and not remote_app:
-                raise VscodePolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
-            if remote_app and remote_app_dir in _AUTO_REMOTE_APP_DIRS:
-                # 仅清理历史中文/废弃自动目录，保留显式配置的纯英文 \\tsclient\UserSpace
-                remote_app_dir = ""
-
-            app_disable_download = _resolve_transfer_policy(app.get("disable_download"), drive_disable_download)
-            app_disable_upload = _resolve_transfer_policy(app.get("disable_upload"), drive_disable_upload)
-            disable_copy = bool(app.get("disable_copy", 0))
-            disable_paste = bool(app.get("disable_paste", 0))
-            enable_audio = bool(app.get("enable_audio", 1))
-            enable_audio_input = bool(app.get("enable_audio_input", 0))
-            enable_printing = bool(app.get("enable_printing", 0))
-
-            if security_mode == "restricted_remoteapp":
-                remote_app_args = validate_restricted_arguments(remote_app_args)
-                app_disable_download = True
-                app_disable_upload = True
-                enable_audio_input = False
-                enable_printing = False
-            elif security_mode == "restricted_vscode":
-                if not app.get("vcp_id"):
-                    raise VscodePolicyError("受限 VSCode 未绑定控制策略")
-                validate_restricted_arguments(remote_app_args, allow_user_id=True)
-                profile = profile_from_row(app, prefix="vcp_")
-                remote_app_args = build_vscode_arguments(
-                    profile,
-                    user_id,
+            strategy = launch_policy_registry.get(security_mode)
+            resolved = strategy.resolve_launch(
+                app,
+                LaunchContext(
+                    user_id=user_id,
                     drive_name=drive_name,
-                )
-                permissions = profile["permissions"]
-                disable_copy = not permissions["copy_remote_to_local"]
-                disable_paste = not permissions["paste_local_to_remote"]
-                app_disable_upload = not permissions["browser_upload"]
-                app_disable_download = not permissions["browser_download"]
-                enable_printing = permissions["printing"]
-                enable_audio = permissions["audio_output"]
-                enable_audio_input = permissions["audio_input"]
-            elif security_mode != "admin_desktop":
-                raise VscodePolicyError("未知安全模式")
+                    drive_enabled=drive_enabled,
+                    user_drive_path=user_drive_path,
+                    global_disable_download=drive_disable_download,
+                    global_disable_upload=drive_disable_upload,
+                ),
+            )
 
             conn = GuacamoleCrypto.build_rdp_connection(
                 name=connection_name,
@@ -234,25 +184,25 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
                 security=app.get("security") or "nla",
                 ignore_cert=bool(app.get("ignore_cert", True)),
                 client_name=client_name,
-                remote_app=remote_app,
-                remote_app_dir=remote_app_dir,
-                remote_app_args=remote_app_args,
+                remote_app=resolved.remote_app,
+                remote_app_dir=resolved.remote_app_dir,
+                remote_app_args=resolved.remote_app_args,
                 enable_drive=drive_enabled,
                 drive_name=drive_name,
                 drive_path=user_drive_path,
                 create_drive_path=drive_create,
-                disable_download=app_disable_download,
-                disable_upload=app_disable_upload,
+                disable_download=resolved.disable_download,
+                disable_upload=resolved.disable_upload,
                 color_depth=app.get("color_depth"),
                 disable_gfx=bool(app.get("disable_gfx", 1)),
                 resize_method=app.get("resize_method") or "display-update",
                 enable_wallpaper=bool(app.get("enable_wallpaper", 0)),
                 enable_font_smoothing=bool(app.get("enable_font_smoothing", 1)),
-                disable_copy=disable_copy,
-                disable_paste=disable_paste,
-                enable_audio=enable_audio,
-                enable_audio_input=enable_audio_input,
-                enable_printing=enable_printing,
+                disable_copy=resolved.disable_copy,
+                disable_paste=resolved.disable_paste,
+                enable_audio=resolved.enable_audio,
+                enable_audio_input=resolved.enable_audio_input,
+                enable_printing=resolved.enable_printing,
                 timezone=app.get("timezone") or None,
                 keyboard_layout=app.get("keyboard_layout") or None,
             )

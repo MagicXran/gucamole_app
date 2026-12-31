@@ -38,16 +38,25 @@ onMounted(() => {
 .portal-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 248px 1fr;
-  background: var(--portal-color-page);
+  grid-template-columns: 232px minmax(0, 1fr);
+  background: var(--portal-bg);
 }
 
 .portal-shell__main {
   display: grid;
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-width: 0;
 }
 
 .portal-shell__content {
-  padding: 28px;
+  padding: 20px 24px 28px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+@media (max-width: 900px) {
+  .portal-shell {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

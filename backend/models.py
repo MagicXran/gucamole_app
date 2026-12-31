@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator
 
 
-SecurityMode = Literal["restricted_remoteapp", "restricted_vscode", "admin_desktop"]
+SecurityMode = Literal["restricted_remoteapp", "controlled_launcher", "restricted_vscode", "admin_desktop"]
 
 
 def _normalize_attachment_link_url(value: str) -> str:
@@ -326,6 +326,11 @@ class AclUpdateRequest(BaseModel):
     app_ids: List[int]
 
 
+class AppAclUpdateRequest(BaseModel):
+    """按应用维度覆盖授权用户列表"""
+    user_ids: List[int]
+
+
 class VscodeControlProfileCreateRequest(BaseModel):
     """创建受限 VSCode 控制策略。"""
 
@@ -542,7 +547,11 @@ class PoolAttachmentUpdateRequest(BaseModel):
 
 class BookingCreateRequest(BaseModel):
     app_name: str = Field(..., min_length=1, max_length=200)
-    scheduled_for: str = Field(..., min_length=1, max_length=32)
+    scheduled_for: Optional[str] = Field(default=None, max_length=32)
+    start_at: Optional[str] = Field(default=None, max_length=32)
+    end_at: Optional[str] = Field(default=None, max_length=32)
+    pool_id: Optional[int] = Field(default=None, ge=1)
+    app_id: Optional[int] = Field(default=None, ge=1)
     purpose: str = Field(..., min_length=1, max_length=255)
     note: str = Field(default="", max_length=1000)
 
@@ -551,9 +560,11 @@ class BookingCreateRequest(BaseModel):
     def check_app_name(cls, value: str) -> str:
         return _normalize_required_text(value, "app_name")
 
-    @field_validator("scheduled_for")
+    @field_validator("scheduled_for", "start_at", "end_at")
     @classmethod
-    def check_scheduled_for(cls, value: str) -> str:
+    def check_optional_booking_dt(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not str(value).strip():
+            return None
         return _normalize_booking_datetime(value)
 
     @field_validator("purpose")
@@ -566,12 +577,31 @@ class BookingRecordResponse(BaseModel):
     id: int
     user_id: int
     app_name: str
+    pool_id: Optional[int] = None
+    app_id: Optional[int] = None
     scheduled_for: Any
+    start_at: Any = None
+    end_at: Any = None
     purpose: str
     note: str = ""
     status: Literal["active", "cancelled"] | str = "active"
+    is_mine: bool = True
+    user_display_name: str = ""
+    user_department: str = ""
     created_at: Any = None
     cancelled_at: Any = None
+
+
+class CaseWorkspacePublishRequest(BaseModel):
+    source_path: str = Field(..., min_length=1, max_length=500)
+    title: str = Field(..., min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=1000)
+    app_id: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("source_path", "title")
+    @classmethod
+    def check_required_workspace_case_text(cls, value: str, info) -> str:
+        return _normalize_required_text(value, info.field_name)
 
 
 class CasePublishRequest(BaseModel):

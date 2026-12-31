@@ -15,7 +15,7 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
 ### G2 — 核心自动化回归全绿且测试链路可信
 
 - **Metric:** 后端 `pytest` 通过率（%）、前端 `portal_ui` `typecheck` 与 `vitest` 通过率（%）、14 个独立 `node --test` 脚本通过率（%）、以及 `tests/test_file_router.py` 可被 pytest 正常收集运行状态。
-- **Baseline:** 2026-12-31 实测：`portal_ui` `typecheck` 退出码 `0`、`vitest` 为 `40/40` 文件 `122/122` 用例 passed（含新增 `LoginView`、`ViewerView`、`datasetApi` 与 `/login` 引导测试；`admin-vscode-policies-view.spec.ts` 由 `3425ms` 降至 `291ms`）、`vite build` 退出码 `0`（主入口 `435.4 KB`，3D 查看器懒加载拆分 `1420.8 KB`）；保留的 3 个 Node 部署/Docker 契约测试（`test_backup_env_aliases.mjs`、`test_deploy_env_aliases.mjs`、`test_portal_dockerfile_build.mjs`）`22/22` passed（原 12 个仅解析已下线旧 HTML 的 Node 测试已随旧前端一并下线）；后端 `pytest` 204 项中 203 项全过，1 项并发用例 `test_dataset_preview_service.py::test_ensure_preview_for_vtu_is_safe_under_concurrent_requests` 在全量重负载下偶发 Windows `\\?\` 路径前缀竞态，单独复跑 `12/12` 通过。
+- **Baseline:** 2027-01-01 实测：全量后端 `pytest` 达到 **`215/215` 100% 通过（`54.33s`，含修复 `dataset_preview_service.py` 的 Windows `\\?\` 扩展路径并发竞态，以及新增 `test_ocp_architecture.py`、`test_booking_calendar_service.py` 共 11 项测试）**；`portal_ui` `typecheck` 退出码 `0`、`vitest` 达到 **`43/43` 文件 `128/128` 用例 passed（`22.76s`）**、`vite build` 退出码 `0`（移除未使用的 `element-plus` 依赖后，主入口未压缩 `491.46 KB` ≤ `494 KB` 上限，3D 查看器懒加载拆分 `1450.19 kB`）；3 个 Node 部署/Docker 契约测试 **`22/22` passed**；`elemental.py check .` 退出码 `0`。
 - **Target:** 下一稳定性里程碑（v1.x 收口）完成时，全量 `pytest`（消除上述 Windows `\\?\` 并发竞态）、`portal_ui` `typecheck` + `vitest` + `build`、3 个 Node 契约测试均保持 `100%` 稳定通过且零超时；`elemental.py check .` 退出码为 `0`（零 ERROR）。
 - **Guardrail:** 不得通过扩大 `--ignore`、删减断言、跳过失败用例或盲目调大全局 `testTimeout` 凑绿；全量 `pytest` 单次耗时不得超过 `150s`（基线 `99.51s` 的约 1.5 倍）；禁止为提速绕过真实鉴权、策略或配置边界。
 - **Method:** `.\.venv\Scripts\python.exe -m pytest tests/ -q --tb=short`；`npm --prefix portal_ui run typecheck`、`npm --prefix portal_ui test`、`npm --prefix portal_ui run build`；`node --test tests/test_backup_env_aliases.mjs tests/test_deploy_env_aliases.mjs tests/test_portal_dockerfile_build.mjs`；`python C:\Users\ZDxia\.gemini\config\skills\project-goals\scripts\elemental.py check .`。
@@ -89,7 +89,7 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
 ### 前端门户 portal_ui（portal_ui） → serves G4
 
 - **Metric:** `portal_ui` 类型检查错误数、单测通过率（%）、未压缩构建体积（KB）、以及对遗留 `frontend/` 文件的运行时引用数（处）。
-- **Baseline:** 2026-12-31 实测：`typecheck` 错误 `0`；`vitest` `40/40` 文件、`122/122` 用例通过（`32.10s`）；`vite build` 成功，主入口体积 `435.4 KB`（低于 `494 KB` 上限），懒加载 `ViewerView` 独立拆分 `1420.8 KB`；`portal_ui/src/` 对旧 `/js/` 或 `frontend/` 引用为 `0`；旧静态 `frontend/` 已彻底清空下线（`0` 残留）；远程 `10.0.9.93:8880` 部署后 `/portal/login`、`/portal/viewer`（懒加载 `.vtp` 渲染）与退出跳转全部真机通过（`pageErrors=0`、`consoleErrors=0`）。
+- **Baseline:** 2027-01-01 实测：`typecheck` 错误 `0`；`vitest` `43/43` 文件、`128/128` 用例通过（`22.76s`）；`vite build` 成功，移除未使用依赖 `element-plus` 并落地原生 `<dialog>`、`UiSegmentedTabs`、`UiStatusBadge`、4+4 新侧边栏（统一仿真工作台 + 4 大管理工作台）、日/周/月双色预约日历及浅色工业图纸风智能引导后，主入口未压缩体积 `491.46 KB`（≤ `494 KB` 上限），懒加载 `ViewerView` 独立拆分 `1450.19 kB`；`portal_ui/src/` 对旧 `/js/` 或 `frontend/` 引用为 `0`；旧静态 `frontend/` 残留 `0`。
 - **Target:** 持续保持 `typecheck` `0` 错误、`vitest` `100%` 通过、主入口产物体积不超过 `494 KB`、零回流旧目录依赖。
 - **Guardrail:** 禁止为清理速度删掉 `launch-focus.spec.ts`、`admin-vscode-policies-view.spec.ts` 或会话回收提示功能；禁止在 `portal_ui` 与 `frontend/` 双端并行新增需求（`P8`）。
 - **Method:** `npm --prefix portal_ui run typecheck`；`npm --prefix portal_ui test`；`Get-ChildItem frontend\portal -Recurse -File | Measure-Object -Property Length -Sum`；`Get-ChildItem portal_ui\src -Recurse -File | Select-String -Pattern '/js/|frontend/'`。
@@ -102,6 +102,14 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
 - **Guardrail:** 脚本任务平面任何异常或 Worker 离线不得阻塞 GUI RemoteApp 启动平面（两者解耦）；不得为缩短测试跳过输入快照或结果归档校验。
 - **Method:** `.\.venv\Scripts\python.exe -m pytest tests/test_worker_task_resilience.py tests/test_task_service_snapshot.py tests/test_script_profiles.py -q` 与 `node --test tests/test_portal_task_stall_ui.mjs tests/test_admin_worker_guidance.mjs`。
 
+### 资源预约日历与后端开闭原则扩展底座（booking / launch_strategies / domain_events） → serves G5
+
+- **Metric:** 跨用户日/周/月排班查询与隐私隔离测试通过率（%）、连接策略注册表与领域事件总线 OCP 回归通过率（%）、以及旧库无 `start_at`/`end_at` 字段时的兼容降级通过率（%）。
+- **Baseline:** 2027-01-01 实测：`tests/test_ocp_architecture.py`（5/5）、`tests/test_booking_calendar_service.py`（5/5）、`tests/test_identity_access_menu.py`（2/2）与前端 `booking-register-view.spec.ts`、`booking-calendar-utils.spec.ts`、`compute-hub-view.spec.ts`、`admin-consolidated-views.spec.ts` 全部 100% 通过；`booking_register` 已提供幂等迁移 `database/migrate_booking_calendar.sql` 并在 `BookingService` 内置 MySQL 1054 兼容降级。
+- **Target:** 持续保持上述 OCP 与日/周/月预约测试 `100%` 通过；在下次生产发布窗口执行 `database/migrate_booking_calendar.sql` 并实机验证跨用户日/周/月双色展示与他人备注隐藏。
+- **Guardrail:** 预约继续保持协同排班与软冲突提示，不得硬锁死实时 RemoteApp 槽位（`P1`–`P3`）；新增连接策略或后台任务必须通过 `launch_policy_registry` / `BackgroundJobScheduler` / `domain_event_bus` 注册，不得回退到 `router.py` 硬编码分支或跳过 `invalidate_all_sessions()`（`P4`）。
+- **Method:** `.\.venv\Scripts\python.exe -m pytest tests/test_ocp_architecture.py tests/test_booking_calendar_service.py tests/test_identity_access_menu.py -q` 与 `npm --prefix portal_ui test -- tests/unit/booking-register-view.spec.ts tests/unit/booking-calendar-utils.spec.ts tests/unit/compute-hub-view.spec.ts tests/unit/admin-consolidated-views.spec.ts`。
+
 ## Met goals
 
 <!-- Move achieved goals here with the date and final number. Don't delete
@@ -111,3 +119,5 @@ How success is measured, overall and per subsystem. Every goal has a metric, a b
 - 2026-12-31 — `G3` 部署密钥去默认回退与根目录明文凭据清理达成：`deploy/docker-compose.yml` 硬编码 `PORTAL_JWT_SECRET` fallback `1 → 0`（`test_deploy_env_aliases.mjs` `14/14` 通过），根目录未跟踪 `password.txt` 清理 `1 → 0`。
 - 2026-12-31 — `G4` 遗留前端与旧根目录 compose 下线达成：`frontend/` 非 `portal/` 文件 `28 → 0`、粘贴桥接 `2 → 1`、`portal_ui` 旧引用 `1 → 0`、根目录旧 `docker-compose.yml` 删除（`2 → 1`），`portal_ui` 主入口 `435.4 KB` ≤ `494 KB`。
 - 2026-12-31 — `G5` 远程发布与新版全链路冒烟达成：部署至 `10.0.9.93:8880`（`20261231-2258-vue-login-viewer`），`/health/ready` 200（`problem_count=0`），Vue `/portal/login` 与懒加载 `/portal/viewer`（真实 `.vtp` 渲染）及双标签 RemoteApp（`lsrun` `3.90s`、`ElmerGUI` `3.69s`，零旧 JS 请求、零控制台报错）全绿通过。
+- 2027-01-01 — `G2` 全量 `pytest` 100% 稳定通过达成：在 `backend/dataset_preview_service.py` 消除 Windows `\\?\` 并发竞态，全量后端回归达到 `215/215` passed（`54.33s` ≤ `150s` 护栏），前端 `43/43` 文件 `128/128` passed，Node 契约 `22/22` passed。
+- 2027-01-01 — `G4` / `G5` 通用仿真平台 4+4 导航瘦身、后端 OCP 底座（策略注册表 + 领域事件总线 + 周期任务调度器）、原生现代组件与去 AI 味智能引导、以及日/周/月双色资源预约日历重构达成；卸载未使用 `element-plus`，主包未压缩 `491.46 KB` ≤ `494 KB` 护栏。

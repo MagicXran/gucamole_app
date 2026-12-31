@@ -1,43 +1,228 @@
-:root {
-  --portal-color-primary: #0052ff;
-  --portal-color-primary-strong: #003ecc;
-  --portal-color-ink: #0a0b0d;
-  --portal-color-body: #5b616e;
-  --portal-color-muted: #7c828a;
-  --portal-color-page: #f7f7f7;
-  --portal-color-surface: #ffffff;
-  --portal-color-surface-soft: #eef0f3;
-  --portal-color-border: #dee1e6;
-  --portal-color-sidebar: #0a0b0d;
-  --portal-color-sidebar-hover: #16181c;
-  --portal-color-success: #05b169;
-  --portal-color-warning: #9a6700;
-  --portal-color-warning-surface: rgba(244, 176, 0, 0.12);
-  --portal-color-danger: #cf202f;
-  --portal-color-danger-surface: rgba(207, 32, 47, 0.1);
-  --portal-shadow-soft: 0 10px 24px rgba(10, 11, 13, 0.06);
-  font-family: 'Segoe UI Variable Text', 'Aptos', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  color: var(--portal-color-ink);
-  background-color: var(--portal-color-page);
+@layer tokens, base, components, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* 工业岩灰 + 精密钴蓝语义色板（去 AI 霓虹感，满足 WCAG AA 4.5:1 文本 / 3:1 边界对比度） */
+    --portal-primary: #175cd3;
+    --portal-primary-strong: #1849a9;
+    --portal-primary-soft: color-mix(in oklab, var(--portal-primary) 10%, white);
+    --portal-primary-border: color-mix(in oklab, var(--portal-primary) 28%, white);
+
+    --portal-ink: #0f172a;
+    --portal-body: #334155;
+    --portal-muted: #64748b;
+
+    --portal-bg: #f3f5f8;
+    --portal-surface: #ffffff;
+    --portal-surface-subtle: #f8fafc;
+    --portal-surface-soft: #eef2f6;
+
+    --portal-border: #d5dde7;
+    --portal-border-strong: #b8c5d6;
+
+    --portal-sidebar-bg: #111827;
+    --portal-sidebar-hover: #1e293b;
+    --portal-sidebar-active: color-mix(in oklab, var(--portal-primary) 24%, #111827);
+    --portal-sidebar-ink: #cbd5e1;
+
+    --portal-success: #067647;
+    --portal-success-surface: #ecfdf3;
+    --portal-success-border: #abefc6;
+
+    --portal-warning: #b54708;
+    --portal-warning-surface: #fffaeb;
+    --portal-warning-border: #fedf89;
+
+    --portal-danger: #b42318;
+    --portal-danger-surface: #fef3f2;
+    --portal-danger-border: #fecdca;
+
+    /* 预约双色语义令牌（本人 vs 他人） */
+    --portal-booking-mine-bg: #eff6ff;
+    --portal-booking-mine-border: #175cd3;
+    --portal-booking-mine-ink: #1849a9;
+    --portal-booking-other-bg: #f1f5f9;
+    --portal-booking-other-border: #64748b;
+    --portal-booking-other-ink: #334155;
+
+    /* 克制工业圆角与层次阴影 */
+    --portal-radius-sm: 6px;
+    --portal-radius-md: 8px;
+    --portal-radius-lg: 12px;
+    --portal-radius-xl: 14px;
+    --portal-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --portal-shadow-soft: 0 4px 16px rgba(15, 23, 42, 0.06);
+    --portal-shadow-dialog: 0 20px 56px rgba(15, 23, 42, 0.22);
+
+    /* 兼容既有 --portal-color-* 变量名 */
+    --portal-color-primary: var(--portal-primary);
+    --portal-color-primary-strong: var(--portal-primary-strong);
+    --portal-color-ink: var(--portal-ink);
+    --portal-color-body: var(--portal-body);
+    --portal-color-muted: var(--portal-muted);
+    --portal-color-page: var(--portal-bg);
+    --portal-color-surface: var(--portal-surface);
+    --portal-color-surface-soft: var(--portal-surface-soft);
+    --portal-color-border: var(--portal-border);
+    --portal-color-sidebar: var(--portal-sidebar-bg);
+    --portal-color-sidebar-hover: var(--portal-sidebar-hover);
+    --portal-color-success: var(--portal-success);
+    --portal-color-warning: var(--portal-warning);
+    --portal-color-warning-surface: var(--portal-warning-surface);
+    --portal-color-danger: var(--portal-danger);
+    --portal-color-danger-surface: var(--portal-danger-surface);
+
+    --portal-font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --portal-font-mono: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', ui-monospace, monospace;
+  }
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  html {
+    font-family: var(--portal-font-sans);
+    color: var(--portal-ink);
+    background-color: var(--portal-bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--portal-bg);
+    color: var(--portal-ink);
+    line-height: 1.5;
+  }
+
+  #app {
+    min-height: 100vh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+    color: var(--portal-ink);
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: var(--portal-font-mono);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    box-sizing: border-box;
+  }
+
+  input,
+  select,
+  textarea {
+    accent-color: var(--portal-primary);
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--portal-primary);
+    outline-offset: 2px;
+  }
+
+  /* Modern Web Guidance: 原生模态 dialog 防背景滚动穿透 */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(15, 23, 42, 0.44);
+    backdrop-filter: blur(3px);
+  }
 }
 
-body {
-  margin: 0;
-  background-color: var(--portal-color-page);
-  color: var(--portal-color-ink);
+@layer components {
+  .ui-surface {
+    background: var(--portal-surface);
+    border: 1px solid var(--portal-border);
+    border-radius: var(--portal-radius-lg);
+    box-shadow: var(--portal-shadow-xs);
+  }
+
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--portal-border);
+    border-radius: var(--portal-radius-md);
+    background: var(--portal-surface);
+    color: var(--portal-ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  }
+
+  .ui-btn:hover:not(:disabled) {
+    border-color: var(--portal-border-strong);
+    background: var(--portal-surface-subtle);
+  }
+
+  .ui-btn:disabled {
+    opacity: 0.56;
+    cursor: not-allowed;
+  }
+
+  .ui-btn--primary {
+    border-color: var(--portal-primary);
+    background: var(--portal-primary);
+    color: #ffffff;
+  }
+
+  .ui-btn--primary:hover:not(:disabled) {
+    border-color: var(--portal-primary-strong);
+    background: var(--portal-primary-strong);
+    color: #ffffff;
+  }
+
+  .ui-btn--danger {
+    border-color: var(--portal-danger-border);
+    background: var(--portal-danger-surface);
+    color: var(--portal-danger);
+  }
+
+  .ui-btn--danger:hover:not(:disabled) {
+    border-color: var(--portal-danger);
+    background: var(--portal-danger);
+    color: #ffffff;
+  }
+
+  .ui-btn--ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--portal-body);
+  }
+
+  .ui-btn--ghost:hover:not(:disabled) {
+    background: var(--portal-surface-soft);
+    color: var(--portal-ink);
+  }
+
+  .ui-tabular {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-#app {
-  min-height: 100vh;
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
+@media (forced-colors: active) {
+  .ui-surface,
+  .ui-btn {
+    border: 1px solid CanvasText;
+  }
 }

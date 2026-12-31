@@ -1,9 +1,14 @@
 <template>
   <main class="login-page">
     <section class="login-card" aria-labelledby="login-title">
-      <div class="login-card__eyebrow">南钢 · 仿真计算门户</div>
-      <h1 id="login-title" class="login-card__title">RemoteApp 门户</h1>
-      <p class="login-card__subtitle">请登录以访问远程应用与个人用户空间</p>
+      <div class="login-card__brand">
+        <span class="login-card__mark" aria-hidden="true">NG</span>
+        <div>
+          <div class="login-card__eyebrow">南京钢铁 · 仿真计算平台</div>
+          <h1 id="login-title" class="login-card__title">远程仿真工作台登录</h1>
+        </div>
+      </div>
+      <p class="login-card__subtitle">使用内网门户账号登录以访问远程 CAE/CAD 应用与个人用户空间</p>
 
       <form class="login-form" data-testid="login-form" @submit.prevent="handleSubmit">
         <label class="login-form__field">
@@ -39,11 +44,11 @@
 
         <button
           type="submit"
-          class="login-form__submit"
+          class="ui-btn ui-btn--primary login-form__submit"
           :disabled="submitting"
           data-testid="login-submit"
         >
-          {{ submitting ? '登录中...' : '登录' }}
+          {{ submitting ? '正在验证登录...' : '登录工作台' }}
         </button>
       </form>
     </section>
@@ -83,7 +88,7 @@ function resolvePostLoginPath(): string {
   if (redirect.startsWith('/') && !redirect.startsWith('//') && redirect !== '/login') {
     return redirect
   }
-  return navigationStore.defaultPath || '/compute/commercial'
+  return navigationStore.defaultPath || '/compute'
 }
 
 onMounted(async () => {
@@ -142,100 +147,104 @@ async function handleSubmit() {
 <style scoped>
 .login-page {
   min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   padding: 24px;
-  background: radial-gradient(circle at top, #f0f4ff 0%, #f7f8fa 55%, #eef1f6 100%);
+  background: var(--portal-bg);
 }
 
 .login-card {
   width: min(420px, 100%);
-  padding: 36px 32px;
-  border-radius: 24px;
-  background: var(--portal-color-surface, #ffffff);
-  border: 1px solid var(--portal-color-border, #dee1e6);
-  box-shadow: 0 20px 50px rgba(10, 11, 13, 0.08);
+  padding: 32px 30px;
+  border-radius: var(--portal-radius-xl);
+  background: var(--portal-surface);
+  border: 1px solid var(--portal-border);
+  box-shadow: var(--portal-shadow-soft);
+}
+
+.login-card__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.login-card__mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-primary);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 .login-card__eyebrow {
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--portal-color-primary, #0052ff);
-  margin-bottom: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--portal-primary);
 }
 
 .login-card__title {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 600;
-  color: var(--portal-color-ink, #0a0b0d);
+  margin: 2px 0 0;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--portal-ink);
 }
 
 .login-card__subtitle {
-  margin: 8px 0 24px;
-  font-size: 14px;
-  color: var(--portal-color-body, #5b616e);
+  margin: 14px 0 22px;
+  font-size: 13.5px;
+  color: var(--portal-muted);
 }
 
 .login-form {
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 
 .login-form__field {
   display: grid;
   gap: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--portal-color-ink, #0a0b0d);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--portal-ink);
 }
 
 .login-form__field input {
-  height: 46px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--portal-color-border, #dee1e6);
-  background: #ffffff;
-  color: var(--portal-color-ink, #0a0b0d);
-  font-size: 15px;
-  outline: none;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-border);
+  background: var(--portal-surface);
+  color: var(--portal-ink);
+  font-size: 14px;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .login-form__field input:focus {
-  border-color: var(--portal-color-primary, #0052ff);
-  box-shadow: 0 0 0 3px rgba(0, 82, 255, 0.14);
+  outline: none;
+  border-color: var(--portal-primary);
+  box-shadow: 0 0 0 3px var(--portal-primary-soft);
 }
 
 .login-form__error {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(207, 32, 47, 0.08);
-  color: #cf202f;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-danger-border);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
   font-size: 13px;
 }
 
 .login-form__submit {
-  height: 46px;
-  border: none;
-  border-radius: 999px;
-  background: var(--portal-color-primary, #0052ff);
-  color: #ffffff;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.16s ease;
-}
-
-.login-form__submit:hover:not(:disabled) {
-  background: #003ecc;
-}
-
-.login-form__submit:disabled {
-  background: #a8b8cc;
-  cursor: not-allowed;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 4px;
+  font-size: 14px;
 }
 </style>

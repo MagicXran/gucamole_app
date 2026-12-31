@@ -1,22 +1,32 @@
 .admin-ops-view {
   display: grid;
-  gap: 18px;
-  padding: 24px;
-  background: var(--portal-color-surface);
-  border: 1px solid var(--portal-color-border);
-  border-radius: 24px;
-  box-shadow: var(--portal-shadow-soft);
+  gap: 16px;
+  padding: 20px 22px;
+  background: var(--portal-surface);
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-lg);
+  box-shadow: var(--portal-shadow-xs);
 }
 
 .admin-ops-view__header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 14px;
 }
 
-.admin-ops-view__header h1,
-.admin-ops-view__header p {
+.admin-ops-view__header h1 {
   margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--portal-ink);
+}
+
+.admin-ops-view__header p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--portal-muted);
 }
 
 .admin-ops-view__summary,
@@ -28,21 +38,23 @@
 
 .admin-ops-view__card,
 .admin-ops-view__state {
-  padding: 16px;
-  border: 1px solid var(--portal-color-border);
-  border-radius: 18px;
-  background: var(--portal-color-page);
+  padding: 14px 16px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
 }
 
 .admin-ops-view__card {
   display: grid;
-  gap: 6px;
-  min-width: 180px;
+  gap: 4px;
+  min-width: 170px;
+  font-variant-numeric: tabular-nums;
 }
 
 .admin-ops-view__state--error {
-  background: #fff5f7;
-  color: var(--portal-color-danger);
+  border-color: var(--portal-danger-border);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
 }
 
 .admin-ops-view__table {
@@ -50,38 +62,52 @@
   border-collapse: separate;
   border-spacing: 0;
   overflow: hidden;
-  border: 1px solid var(--portal-color-border);
-  border-radius: 20px;
-  background: var(--portal-color-surface);
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .admin-ops-view__table th,
 .admin-ops-view__table td {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--portal-color-border);
+  border-bottom: 1px solid var(--portal-border);
   text-align: left;
+  vertical-align: middle;
+}
+
+.admin-ops-view__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-ops-view__table tbody tr:hover td {
+  background: var(--portal-surface-subtle);
 }
 
 .admin-ops-view__table th {
-  background: var(--portal-color-page);
-  color: var(--portal-color-muted);
+  background: var(--portal-surface-subtle);
+  color: var(--portal-muted);
   font-size: 12px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 button {
-  min-height: 40px;
-  border: 1px solid var(--portal-color-border);
-  border-radius: 999px;
-  background: var(--portal-color-surface);
-  color: var(--portal-color-ink);
-  padding: 0 14px;
+  min-height: 34px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface);
+  color: var(--portal-ink);
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
 }
 
-button:hover {
-  border-color: var(--portal-color-primary);
-  color: var(--portal-color-primary);
+button:hover:not(:disabled) {
+  border-color: var(--portal-primary);
+  color: var(--portal-primary);
+  background: var(--portal-primary-soft);
 }

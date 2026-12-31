@@ -6,7 +6,7 @@ import {
   createBooking as createBookingRequest,
   listBookings,
 } from '@/modules/my/services/api/bookings'
-import type { BookingCreatePayload, BookingRecord } from '@/modules/my/types/bookings'
+import type { BookingCreatePayload, BookingListQuery, BookingRecord } from '@/modules/my/types/bookings'
 
 function resolveErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
@@ -25,12 +25,12 @@ export const useBookingsStore = defineStore('my-bookings', () => {
   const errorMessage = ref('')
   const formErrorMessage = ref('')
 
-  async function loadBookings() {
+  async function loadBookings(params?: BookingListQuery) {
     loading.value = true
     errorMessage.value = ''
 
     try {
-      const response = await listBookings()
+      const response = await listBookings(params)
       bookings.value = response.data
     } catch (error) {
       bookings.value = []

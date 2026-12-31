@@ -7,34 +7,60 @@
     @click="handleLaunch"
     @keydown.enter.prevent="handleLaunch"
   >
-    <div class="app-card__header">
-      <div>
-        <h2>{{ app.name }}</h2>
-        <p>{{ app.protocol.toUpperCase() }} · {{ launchLabel }}</p>
+    <header class="app-card__header">
+      <div class="app-card__identity">
+        <span class="app-card__glyph" aria-hidden="true">{{ appInitial }}</span>
+        <div class="app-card__titles">
+          <h2>{{ app.name }}</h2>
+          <p>{{ kindLabel }} · {{ launchLabel }}</p>
+        </div>
       </div>
-      <span :class="['app-card__status', statusToneClass]">
-        {{ app.resource_status_label || (app.has_capacity ? '可用' : '忙碌') }}
-      </span>
+      <UiStatusBadge
+        :class="['app-card__status', statusToneClass]"
+        :label="app.resource_status_label || (app.has_capacity ? '可用' : '忙碌')"
+        :tone="statusTone"
+      />
+    </header>
+
+    <div class="app-card__metrics ui-tabular">
+      <div class="app-card__metric">
+        <span>并发占用</span>
+        <strong>{{ app.active_count }} / {{ app.max_concurrent }}</strong>
+      </div>
+      <div class="app-card__metric">
+        <span>当前排队</span>
+        <strong>{{ app.queued_count }}</strong>
+      </div>
+      <div class="app-card__metric">
+        <span>接入协议</span>
+        <strong>{{ app.protocol.toUpperCase() }}</strong>
+      </div>
     </div>
 
-    <div class="app-card__meta">
-      <span>运行 {{ app.active_count }}/{{ app.max_concurrent }}</span>
-      <span>排队 {{ app.queued_count }}</span>
-      <span v-if="app.supports_script">{{ app.script_status_label || '脚本模式' }}</span>
+    <div class="app-card__hint-row">
+      <span class="app-card__hint">{{ fileHintShort }}</span>
     </div>
 
-    <div class="app-card__actions">
-      <span v-if="launching" class="app-card__launching">启动中...</span>
+    <footer class="app-card__actions">
+      <button
+        type="button"
+        class="ui-btn ui-btn--primary app-card__launch-btn"
+        :disabled="launching"
+        @click.stop="handleLaunch"
+      >
+        {{ launching ? '启动中...' : '启动应用' }}
+      </button>
       <RouterLink
         v-if="detailPoolId"
         class="app-card__link"
         :to="`/compute/pools/${detailPoolId}`"
         @click.stop
       >
-        查看详情
+        详情与文档 →
       </RouterLink>
-    </div>
-    <p v-if="errorMessage" class="app-card__error">{{ errorMessage }}</p>
+    </footer>
+
+    <p v-if="errorMessage" class="app-card__error" role="alert">{{ errorMessage }}</p>
   </article>
 </template>
 
@@ -42,19 +68,46 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
+import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
 import { launchRemoteApp } from '@/modules/compute/services/launch'
+import { notifySoftwareLaunchHint } from '@/shell/useOnboardingGuide'
 import type { ComputeAppCard } from '@/types/compute'
 
 const props = defineProps<{
   app: ComputeAppCard
 }>()
 
+const statusTone = computed<'success' | 'warning' | 'danger' | 'info' | 'neutral'>(() => {
+  const raw = props.app.resource_status_tone
+  if (raw === 'success' || raw === 'warning' || raw === 'danger' || raw === 'info') {
+    return raw
+  }
+  return props.app.has_capacity ? 'success' : 'warning'
+})
+
 const statusToneClass = computed(() => `app-card__status--${props.app.resource_status_tone || 'neutral'}`)
 const detailPoolId = computed(() => props.app.capacity_pool_id ?? props.app.pool_id ?? null)
+const appInitial = computed(() => (props.app.name.trim()[0] || 'A').toUpperCase())
+const kindLabel = computed(() => {
+  if (props.app.app_kind === 'simulation_app') return '仿真 APP'
+  if (props.app.app_kind === 'compute_tool') return '计算工具'
+  return '商业软件'
+})
 const launchLabel = computed(() => {
   if (props.app.launch_target_kind === 'standalone_runtime') return '独立运行'
-  return detailPoolId.value ? `容量池 #${detailPoolId.value}` : '容量池'
+  return detailPoolId.value ? `资源池 #${detailPoolId.value}` : '共享资源池'
 })
+const fileHintShort = computed(() => {
+  const lower = props.app.name.toLowerCase()
+  if (lower.includes('fluent') || lower.includes('ansys')) {
+    return '目录提示：自绘对话框请选 U: 盘或 \\\\tsclient\\UserSpace'
+  }
+  if (lower.includes('freecad')) {
+    return '目录提示：打开/保存默认定位至 U:（用户空间）'
+  }
+  return '目录提示：此电脑 › Workspace 上的 UserSpace'
+})
+
 const launching = ref(false)
 const errorMessage = ref('')
 
@@ -65,6 +118,7 @@ async function handleLaunch() {
   launching.value = true
   errorMessage.value = ''
   try {
+    notifySoftwareLaunchHint(props.app.name)
     await launchRemoteApp(props.app.id, props.app.name, detailPoolId.value || 0)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '远程应用启动失败'
@@ -76,107 +130,142 @@ async function handleLaunch() {
 
 <style scoped>
 .app-card {
+  container-type: inline-size;
   display: grid;
-  gap: 18px;
-  padding: 20px;
-  border: 1px solid var(--portal-color-border);
-  border-radius: 24px;
-  background: var(--portal-color-surface);
-  box-shadow: var(--portal-shadow-soft);
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-lg);
+  background: var(--portal-surface);
+  box-shadow: var(--portal-shadow-xs);
   cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .app-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(0, 82, 255, 0.18);
-  box-shadow: 0 16px 36px rgba(10, 11, 13, 0.08);
+  transform: translateY(-1px);
+  border-color: var(--portal-primary-border);
+  box-shadow: var(--portal-shadow-soft);
 }
 
 .app-card__header {
   display: flex;
   justify-content: space-between;
-  gap: 14px;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.app-card__identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.app-card__glyph {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-primary-border);
+  background: var(--portal-primary-soft);
+  color: var(--portal-primary);
+  font-size: 16px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.app-card__titles {
+  min-width: 0;
 }
 
 h2 {
-  margin: 0 0 8px;
-  font-size: 20px;
-  color: var(--portal-color-ink);
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--portal-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 p {
-  margin: 0;
-  color: var(--portal-color-body);
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--portal-muted);
 }
 
-.app-card__status {
-  align-self: start;
-  flex-shrink: 0;
-  white-space: nowrap;
-  min-height: 30px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.app-card__status--success {
-  background: rgba(5, 177, 105, 0.1);
-  color: var(--portal-color-success);
-}
-
-.app-card__status--warning {
-  background: var(--portal-color-warning-surface);
-  color: var(--portal-color-warning);
-}
-
-.app-card__status--danger {
-  background: var(--portal-color-danger-surface);
-  color: var(--portal-color-danger);
-}
-
-.app-card__status--info,
-.app-card__status--neutral {
-  background: var(--portal-color-surface-soft);
-  color: #38537a;
-}
-
-.app-card__meta {
-  display: flex;
-  flex-wrap: wrap;
+.app-card__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  color: var(--portal-color-body);
-  font-size: 14px;
+  padding: 10px 12px;
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+  border: 1px solid var(--portal-border);
 }
 
-.app-card__meta span {
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: var(--portal-color-surface-soft);
+.app-card__metric {
+  display: grid;
+  gap: 2px;
 }
 
-.app-card__link {
-  color: var(--portal-color-primary);
-  text-decoration: none;
-  font-weight: 600;
+.app-card__metric span {
+  font-size: 11px;
+  color: var(--portal-muted);
+}
+
+.app-card__metric strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--portal-ink);
+}
+
+.app-card__hint-row {
+  padding: 7px 10px;
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface-soft);
+}
+
+.app-card__hint {
+  display: block;
+  font-size: 12px;
+  color: var(--portal-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-card__actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
-.app-card__launching {
-  color: var(--portal-color-body);
-  font-size: 14px;
+.app-card__launch-btn {
+  min-height: 34px;
+  padding: 0 14px;
+}
+
+.app-card__link {
+  color: var(--portal-primary);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-card__link:hover {
+  text-decoration: underline;
 }
 
 .app-card__error {
   margin: 0;
-  color: var(--portal-color-danger);
-  font-size: 14px;
+  padding: 8px 10px;
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
+  font-size: 12px;
 }
 </style>

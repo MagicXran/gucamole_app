@@ -551,3 +551,136 @@ class CaseCenterService:
             "archive_path": str(archive_path.resolve()),
             "asset_count": len(publishable_files),
         }
+
+    def publish_case_from_workspace(
+        self,
+        *,
+        user_id: int,
+        source_path: str,
+        title: str,
+        summary: str = "",
+        app_id: int | None = None,
+    ) -> dict:
+        """从当前用户的个人空间目录或文件直接打包发布公开算例，补齐 GUI 仿真算例沉淀闭环。"""
+        normalized_title = str(title).strip()
+        if not normalized_title:
+            raise CaseCenterServiceError(400, "invalid_case_title", "case title is required")
+
+        normalized_source = self._normalize_relative_path(source_path)
+        if not normalized_source:
+            raise CaseCenterServiceError(400, "invalid_source_path", "source path is invalid")
+        first_part = PurePosixPath(normalized_source).parts[0].lower()
+        if first_part == "system":
+            raise CaseCenterServiceError(400, "invalid_source_path", "cannot publish internal system directory")
+
+        user_root = self._user_root(user_id)
+        logical_target = user_root / Path(*PurePosixPath(normalized_source).parts)
+        if self._is_symlink_or_reparse(logical_target):
+            raise CaseCenterServiceError(400, "invalid_source_path", "symlink source path is not allowed")
+        resolved_source = logical_target.resolve()
+        if not self._is_within_root(resolved_source, user_root) or not resolved_source.exists():
+            raise CaseCenterServiceError(404, "source_path_not_found", "workspace source path does not exist")
+
+        publishable_files: list[_PublishableFile] = []
+        if resolved_source.is_file():
+            publishable_files.append(
+                _PublishableFile(
+                    source_artifact_id=0,
+                    display_name=resolved_source.name,
+                    source_relative_path=normalized_source,
+                    source_path=resolved_source,
+                    package_relative_path=PurePosixPath("assets", resolved_source.name).as_posix(),
+                    size_bytes=resolved_source.stat().st_size,
+                )
+            )
+        elif resolved_source.is_dir():
+            for file_path in self._collect_safe_directory_files(resolved_source):
+                rel_in_dir = file_path.relative_to(resolved_source).as_posix()
+                publishable_files.append(
+                    _PublishableFile(
+                        source_artifact_id=0,
+                        display_name=file_path.name,
+                        source_relative_path=f"{normalized_source}/{rel_in_dir}",
+                        source_path=file_path,
+                        package_relative_path=PurePosixPath("assets", rel_in_dir).as_posix(),
+                        size_bytes=file_path.stat().st_size,
+                    )
+                )
+
+        if not publishable_files:
+            raise CaseCenterServiceError(409, "no_publishable_artifacts", "selected workspace path has no files")
+
+        case_uid = self._case_uid_factory()
+        case_root = (self._package_root / case_uid).resolve()
+        package_dir = case_root / "package"
+        archive_path = case_root / f"{case_uid}.zip"
+
+        case_root.mkdir(parents=True, exist_ok=False)
+        try:
+            for item in publishable_files:
+                target = package_dir / Path(*PurePosixPath(item.package_relative_path).parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item.source_path, target)
+
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for file_path in sorted(path for path in package_dir.rglob("*") if path.is_file()):
+                    archive.write(file_path, arcname=file_path.relative_to(package_dir).as_posix())
+
+            with self.db.transaction() as conn:
+                case_id = self._insert_case(
+                    conn=conn,
+                    payload={
+                        "case_uid": case_uid,
+                        "title": normalized_title,
+                        "summary": str(summary).strip(),
+                        "app_id": app_id,
+                        "visibility": "public",
+                        "status": "published",
+                        "published_by_user_id": user_id,
+                    },
+                )
+                self._insert_source(
+                    conn=conn,
+                    payload={
+                        "case_id": case_id,
+                        "source_type": "workspace_publish",
+                        "source_task_id": None,
+                        "source_task_public_id": None,
+                        "source_user_id": user_id,
+                        "source_status": "published",
+                        "source_summary_json": json.dumps({"source_path": normalized_source}, ensure_ascii=False),
+                    },
+                )
+                for index, item in enumerate(publishable_files):
+                    self._insert_asset(
+                        conn=conn,
+                        payload={
+                            "case_id": case_id,
+                            "source_artifact_id": None,
+                            "asset_kind": "workspace_output",
+                            "display_name": item.display_name,
+                            "package_relative_path": item.package_relative_path,
+                            "size_bytes": item.size_bytes,
+                            "sort_order": index,
+                        },
+                    )
+                self._insert_package(
+                    conn=conn,
+                    payload={
+                        "case_id": case_id,
+                        "package_root": str(package_dir.resolve()),
+                        "archive_path": str(archive_path.resolve()),
+                        "archive_size_bytes": archive_path.stat().st_size,
+                        "asset_count": len(publishable_files),
+                    },
+                )
+        except Exception:
+            shutil.rmtree(case_root, ignore_errors=True)
+            raise
+
+        return {
+            "case_id": case_id,
+            "case_uid": case_uid,
+            "archive_path": str(archive_path.resolve()),
+            "asset_count": len(publishable_files),
+        }

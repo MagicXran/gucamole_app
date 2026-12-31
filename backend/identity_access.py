@@ -10,49 +10,22 @@ from backend.database import CONFIG, db
 
 BASE_MENU_TREE = [
     {
-        "key": "compute",
-        "title": "计算资源",
+        "key": "workbench",
+        "title": "工作台",
         "children": [
-            {"key": "compute-commercial", "title": "商业软件", "path": "/compute/commercial"},
-            {"key": "compute-simulation", "title": "仿真APP", "path": "/compute/simulation"},
-            {"key": "compute-tools", "title": "计算工具", "path": "/compute/tools"},
-        ],
-    },
-    {
-        "key": "my",
-        "title": "我的",
-        "children": [
+            {"key": "compute-hub", "title": "仿真工作台", "path": "/compute"},
             {"key": "my-workspace", "title": "用户空间", "path": "/my/workspace"},
-            {"key": "my-tasks", "title": "App任务", "path": "/my/tasks"},
-            {"key": "my-bookings", "title": "预约登记", "path": "/my/bookings"},
-        ],
-    },
-    {
-        "key": "cases",
-        "title": "任务案例",
-        "path": "/cases",
-    },
-    {
-        "key": "sdk",
-        "title": "SDK中心",
-        "children": [
-            {"key": "sdk-cloud", "title": "云平台SDK", "path": "/sdk/cloud"},
-            {"key": "sdk-simulation-app", "title": "仿真AppSDK", "path": "/sdk/simulation-app"},
+            {"key": "my-bookings", "title": "资源预约", "path": "/my/bookings"},
+            {"key": "cases", "title": "算例库", "path": "/cases"},
         ],
     },
 ]
 
 ADMIN_MENU_ITEMS = [
-    {"key": "admin-pools", "title": "容量池", "path": "/admin/pools"},
-    {"key": "admin-apps", "title": "运行实例管理", "path": "/admin/apps"},
-    {"key": "admin-vscode-policies", "title": "VSCode 策略", "path": "/admin/vscode-policies"},
-    {"key": "admin-users", "title": "用户管理", "path": "/admin/users"},
-    {"key": "admin-acl", "title": "权限管理", "path": "/admin/acl"},
-    {"key": "admin-queues", "title": "任务调度", "path": "/admin/queues"},
-    {"key": "admin-monitor", "title": "资源监控", "path": "/admin/monitor"},
-    {"key": "admin-workers", "title": "Worker状态", "path": "/admin/workers"},
-    {"key": "admin-analytics", "title": "统计看板", "path": "/admin/analytics"},
-    {"key": "admin-audit", "title": "审计日志", "path": "/admin/audit"},
+    {"key": "admin-resources", "title": "应用与资源池", "path": "/admin/resources"},
+    {"key": "admin-operations", "title": "会话与调度", "path": "/admin/operations"},
+    {"key": "admin-access", "title": "用户与授权", "path": "/admin/access"},
+    {"key": "admin-insights", "title": "统计与审计", "path": "/admin/insights"},
 ]
 
 ADMIN_MENU_GROUP = {

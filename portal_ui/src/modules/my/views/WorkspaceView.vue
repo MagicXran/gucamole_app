@@ -17,7 +17,7 @@
         当前路径：<code>{{ workspace.currentPath || '根目录' }}</code>
       </div>
       <div class="workspace-view__remote-tip">
-        <span>远程软件内位置：<strong>此电脑 › {{ REMOTE_USER_SPACE_DISPLAY }}</strong></span>
+        <span>远程软件内位置：<strong>此电脑 › {{ REMOTE_USER_SPACE_DISPLAY }}</strong>（自绘软件选 <code>U:</code>）</span>
         <button
           type="button"
           class="workspace-tip-btn"
@@ -33,7 +33,7 @@
           data-testid="workspace-open-guide"
           @click="openGuide(2)"
         >
-          图解怎么找
+          查看路径图解
         </button>
       </div>
     </div>
@@ -285,12 +285,12 @@ watch(
 <style scoped>
 .workspace-view {
   display: grid;
-  gap: 18px;
-  padding: 24px;
-  background: var(--portal-color-surface);
-  border: 1px solid var(--portal-color-border);
-  border-radius: 24px;
-  box-shadow: var(--portal-shadow-soft);
+  gap: 16px;
+  padding: 22px 24px;
+  background: var(--portal-surface);
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-lg);
+  box-shadow: var(--portal-shadow-xs);
 }
 
 .workspace-view__header {
@@ -304,10 +304,13 @@ watch(
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: rgba(0, 82, 255, 0.08);
-  color: var(--portal-color-primary);
+  padding: 8px 14px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-primary-border);
+  background: var(--portal-primary-soft);
+  color: var(--portal-primary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .workspace-view__path {
@@ -316,10 +319,12 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: var(--portal-color-surface-soft);
-  color: var(--portal-color-body);
+  padding: 10px 14px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-border);
+  background: var(--portal-surface-subtle);
+  color: var(--portal-body);
+  font-size: 13px;
 }
 
 .workspace-view__remote-tip {
@@ -328,31 +333,31 @@ watch(
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #1e3a8a;
+  color: var(--portal-ink);
 }
 
 .workspace-tip-btn {
   padding: 4px 10px;
-  border: 1px solid rgba(0, 82, 255, 0.25);
-  border-radius: 999px;
-  background: #fff;
-  color: var(--portal-color-primary);
+  border: 1px solid var(--portal-primary-border);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface);
+  color: var(--portal-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .workspace-tip-btn--done {
-  border-color: rgba(5, 177, 105, 0.4);
-  background: rgba(5, 177, 105, 0.12);
-  color: #047857;
+  border-color: var(--portal-success-border);
+  background: var(--portal-success-surface);
+  color: var(--portal-success);
 }
 
 .workspace-tip-link {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--portal-color-primary);
+  color: var(--portal-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -457,17 +462,19 @@ watch(
 }
 
 h1 {
-  margin: 0 0 12px;
-  font-size: 32px;
-  color: #1e3a8a;
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--portal-ink);
 }
 
 p {
   margin: 0;
-  color: #475569;
+  font-size: 13.5px;
+  color: var(--portal-muted);
 }
 
 code {
-  color: #0f172a;
+  color: var(--portal-ink);
 }
 </style>

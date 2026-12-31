@@ -64,9 +64,20 @@ def _normalize_relative_path(path: str) -> str:
     return path.replace("\\", "/").strip("/")
 
 
+def _normalize_resolved_path(path: Path) -> Path:
+    """统一去除 Windows 扩展长度前缀 \\\\?\\，消除多线程并发 resolve 导致的 relative_to 竞态。"""
+    resolved = path.resolve()
+    raw = str(resolved)
+    if raw.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + raw[8:])
+    if raw.startswith("\\\\?\\"):
+        return Path(raw[4:])
+    return resolved
+
+
 def _user_results_root(user_id: int) -> Path:
-    user_dir = (DRIVE_BASE / f"portal_u{user_id}").resolve()
-    results_root = (user_dir / RESULTS_ROOT_NAME).resolve()
+    user_dir = _normalize_resolved_path(DRIVE_BASE / f"portal_u{user_id}")
+    results_root = _normalize_resolved_path(user_dir / RESULTS_ROOT_NAME)
     try:
         results_root.relative_to(user_dir)
     except ValueError as exc:
@@ -80,7 +91,7 @@ def _resolve_source_path(user_id: int, relative_path: str) -> tuple[Path, Path]:
     if not normalized_path:
         raise DatasetPreviewPathError("路径不能为空")
 
-    target = (results_root / normalized_path).resolve()
+    target = _normalize_resolved_path(results_root / normalized_path)
     try:
         target.relative_to(results_root)
     except ValueError as exc:
@@ -100,11 +111,13 @@ def _resolve_source_path(user_id: int, relative_path: str) -> tuple[Path, Path]:
 
 
 def _preview_target(results_root: Path, source: Path) -> tuple[Path, str]:
-    relative_source = source.relative_to(results_root)
+    normalized_root = _normalize_resolved_path(results_root)
+    normalized_source = _normalize_resolved_path(source)
+    relative_source = normalized_source.relative_to(normalized_root)
     relative_preview = Path(PREVIEW_CACHE_DIR_NAME).joinpath(relative_source).with_suffix(".vtp")
-    preview_target = (results_root / relative_preview).resolve()
+    preview_target = _normalize_resolved_path(normalized_root / relative_preview)
     try:
-        preview_target.relative_to(results_root)
+        preview_target.relative_to(normalized_root)
     except ValueError as exc:
         raise DatasetPreviewPathError("非法路径") from exc
     return preview_target, relative_preview.as_posix()

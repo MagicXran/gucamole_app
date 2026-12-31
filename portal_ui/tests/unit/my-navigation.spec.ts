@@ -82,14 +82,15 @@ describe('my center navigation shell', () => {
     expect(router.currentRoute.value.path).toBe('/my/bookings')
   })
 
-  it('shows user identity, result center link, and clears session on logout', async () => {
+  it('shows user identity, guide button without duplicate result-center link, and clears session on logout', async () => {
     localStorage.setItem(PORTAL_TOKEN_KEY, 'token-a')
     localStorage.setItem(PORTAL_USER_KEY, '{"username":"zhangsan"}')
 
     const wrapper = mount(PortalTopbar)
 
     expect(wrapper.text()).toContain('张三')
-    expect(wrapper.find('a[href="/portal/my/workspace"]').text()).toContain('结果中心')
+    expect(wrapper.find('[data-testid="portal-open-guide"]').text()).toContain('使用引导')
+    expect(wrapper.find('a[href="/portal/my/workspace"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="portal-logout"]').trigger('click.prevent')
 

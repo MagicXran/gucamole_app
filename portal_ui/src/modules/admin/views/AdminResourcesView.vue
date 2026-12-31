@@ -1,0 +1,84 @@
+<template>
+  <section class="admin-hub ui-surface">
+    <header class="admin-hub__header">
+      <div>
+        <h1>应用与资源池</h1>
+        <p>统一管理容量池、独立应用窗口保持策略及 RemoteApp 运行实例配置。</p>
+      </div>
+    </header>
+
+    <UiSegmentedTabs
+      v-model="activeTab"
+      :items="tabs"
+      aria-label="应用与资源池分页"
+      test-id-prefix="admin-resources-tab"
+    />
+
+    <div class="admin-hub__body">
+      <AdminPoolsView v-if="activeTab === 'pools'" />
+      <AdminAppsView v-else />
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.vue'
+import AdminAppsView from '@/modules/admin/views/AdminAppsView.vue'
+import AdminPoolsView from '@/modules/admin/views/AdminPoolsView.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const tabs: TabItem[] = [
+  { value: 'pools', label: '容量池与保活策略' },
+  { value: 'apps', label: '运行实例管理' },
+]
+
+function resolveTab(): string {
+  return route.query.tab === 'apps' ? 'apps' : 'pools'
+}
+
+const activeTab = ref(resolveTab())
+
+watch(activeTab, (tab) => {
+  if (route.path !== '/admin/resources') return
+  void router.replace({ path: '/admin/resources', query: tab === 'pools' ? {} : { tab } })
+})
+
+watch(
+  () => route.query.tab,
+  () => {
+    activeTab.value = resolveTab()
+  },
+)
+</script>
+
+<style scoped>
+.admin-hub {
+  display: grid;
+  gap: 16px;
+  padding: 22px 24px;
+}
+
+.admin-hub__header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.admin-hub__header p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--portal-muted);
+}
+
+.admin-hub__body :deep(> section) {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+</style>

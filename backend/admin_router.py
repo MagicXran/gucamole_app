@@ -12,22 +12,30 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from backend.database import db
 from backend.auth import require_admin
 from backend.audit import log_action
+from backend.domain_events import (
+    AppAclMutatedEvent,
+    AppCatalogMutatedEvent,
+    DomainEventBus,
+    PolicyCatalogMutatedEvent,
+    UserAclMutatedEvent,
+    UserSecurityMutatedEvent,
+    domain_event_bus,
+)
+from backend.launch_strategies import launch_policy_registry
 from backend.router import guac_service
 from backend.request_utils import get_client_ip
 from backend.resource_pool_service import ResourcePoolService
 from backend.script_profiles import get_script_profile, list_script_profiles, resolve_script_runtime_settings
 from backend.vscode_policy_service import (
-    SECURITY_MODES,
     VscodePolicyError,
     VscodePolicyService,
     catalog_payload,
-    validate_restricted_arguments,
 )
 from backend.models import (
     UserInfo,
     AppCreateRequest, AppUpdateRequest, AppAdminResponse,
     UserCreateRequest, UserUpdateRequest, UserAdminResponse, UserAdminListResponse,
-    AclUpdateRequest, AuditLogResponse, PaginatedResponse,
+    AclUpdateRequest, AppAclUpdateRequest, AuditLogResponse, PaginatedResponse,
     VscodeControlProfileCreateRequest, VscodeControlProfileUpdateRequest,
     VscodeControlCatalogResponse, VscodeControlProfileResponse, VscodeControlProfileListResponse,
 )
@@ -37,6 +45,97 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 pool_service = ResourcePoolService(db=db)
 vscode_policy_service = VscodePolicyService(db=db)
+_admin_event_bus = DomainEventBus()
+
+
+def _on_app_catalog_mutated(event: AppCatalogMutatedEvent) -> None:
+    guac_service.invalidate_all_sessions()
+    if event.cleanup_queue_app_id is not None and hasattr(pool_service, "cleanup_invalid_queue_entries"):
+        pool_service.cleanup_invalid_queue_entries(requested_app_id=event.cleanup_queue_app_id)
+    log_action(
+        event.actor_id,
+        event.actor_username,
+        event.action,
+        "app",
+        event.app_id,
+        event.app_name,
+        detail=event.detail or None,
+        ip_address=event.ip_address,
+    )
+
+
+def _on_user_acl_mutated(event: UserAclMutatedEvent) -> None:
+    guac_service.invalidate_all_sessions()
+    if hasattr(pool_service, "cleanup_invalid_queue_entries"):
+        pool_service.cleanup_invalid_queue_entries(user_id=event.user_id)
+    log_action(
+        event.actor_id,
+        event.actor_username,
+        "admin_update_acl",
+        "user",
+        event.user_id,
+        event.username,
+        detail={"app_ids": list(event.app_ids)},
+        ip_address=event.ip_address,
+    )
+
+
+def _on_app_acl_mutated(event: AppAclMutatedEvent) -> None:
+    guac_service.invalidate_all_sessions()
+    if hasattr(pool_service, "cleanup_invalid_queue_entries"):
+        pool_service.cleanup_invalid_queue_entries(requested_app_id=event.app_id)
+    log_action(
+        event.actor_id,
+        event.actor_username,
+        "admin_update_app_acl",
+        "app",
+        event.app_id,
+        event.app_name,
+        detail={"user_ids": list(event.user_ids)},
+        ip_address=event.ip_address,
+    )
+
+
+def _on_user_security_mutated(event: UserSecurityMutatedEvent) -> None:
+    if event.disabled:
+        _release_disabled_user_sessions(event.user_id)
+    if event.invalidate_guac_session and hasattr(guac_service, "invalidate_user_session"):
+        guac_service.invalidate_user_session(f"portal_u{event.user_id}")
+    log_action(
+        event.actor_id,
+        event.actor_username,
+        event.action,
+        "user",
+        event.user_id,
+        event.username,
+        ip_address=event.ip_address,
+    )
+
+
+def _on_policy_catalog_mutated(event: PolicyCatalogMutatedEvent) -> None:
+    guac_service.invalidate_all_sessions()
+    log_action(
+        event.actor_id,
+        event.actor_username,
+        event.action,
+        event.policy_type,
+        event.policy_id,
+        event.policy_key,
+        detail=event.detail or None,
+        ip_address=event.ip_address,
+    )
+
+
+_admin_event_bus.subscribe(AppCatalogMutatedEvent, _on_app_catalog_mutated)
+_admin_event_bus.subscribe(UserAclMutatedEvent, _on_user_acl_mutated)
+_admin_event_bus.subscribe(AppAclMutatedEvent, _on_app_acl_mutated)
+_admin_event_bus.subscribe(UserSecurityMutatedEvent, _on_user_security_mutated)
+_admin_event_bus.subscribe(PolicyCatalogMutatedEvent, _on_policy_catalog_mutated)
+
+
+def _emit_admin_event(event) -> None:
+    _admin_event_bus.publish(event)
+    domain_event_bus.publish(event)
 
 
 def _coerce_bool_flag(value) -> bool:
@@ -60,31 +159,14 @@ def _ensure_pool_exists(pool_id: int | None, conn=None):
 
 def _validate_app_security_config(app: dict, conn=None):
     mode = str(app.get("security_mode") or "restricted_remoteapp").strip()
-    if mode not in SECURITY_MODES:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "未知安全模式")
-
-    remote_app = str(app.get("remote_app") or "").strip()
-    profile_id = app.get("vscode_control_profile_id")
-    arguments = str(app.get("remote_app_args") or "")
-
-    if mode in {"restricted_remoteapp", "restricted_vscode"} and not remote_app:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "受限模式必须配置非空 remote_app")
-    if mode == "restricted_vscode":
-        if not profile_id:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "受限 VSCode 必须绑定控制策略")
-        try:
-            vscode_policy_service.get_bindable_profile(int(profile_id), conn=conn)
-            validate_restricted_arguments(arguments, allow_user_id=True)
-        except VscodePolicyError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-        return
-    if profile_id is not None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "只有受限 VSCode 可以绑定控制策略")
-    if mode == "restricted_remoteapp":
-        try:
-            validate_restricted_arguments(arguments)
-        except VscodePolicyError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    try:
+        strategy = launch_policy_registry.get(mode)
+        strategy.validate_config(
+            app,
+            vscode_profile_validator=lambda pid: vscode_policy_service.get_bindable_profile(pid, conn=conn),
+        )
+    except VscodePolicyError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
 def _validate_script_config(
@@ -451,17 +533,17 @@ def create_vscode_control_profile(
             profile = vscode_policy_service.create_profile(req.model_dump(), conn=conn)
     except VscodePolicyError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    guac_service.invalidate_all_sessions()
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id,
-        admin.username,
-        "admin_create_vscode_policy",
-        "vscode_policy",
-        profile["id"],
-        profile["profile_key"],
-        detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
-        ip_address=client_ip,
+    _emit_admin_event(
+        PolicyCatalogMutatedEvent(
+            policy_type="vscode_policy",
+            policy_id=int(profile["id"]),
+            policy_key=str(profile["profile_key"]),
+            action="admin_create_vscode_policy",
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
+            ip_address=get_client_ip(request),
+        )
     )
     return profile
 
@@ -485,17 +567,17 @@ def update_vscode_control_profile(
     except VscodePolicyError as exc:
         code = status.HTTP_404_NOT_FOUND if "不存在" in str(exc) else status.HTTP_400_BAD_REQUEST
         raise HTTPException(code, str(exc))
-    guac_service.invalidate_all_sessions()
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id,
-        admin.username,
-        "admin_update_vscode_policy",
-        "vscode_policy",
-        profile["id"],
-        profile["profile_key"],
-        detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
-        ip_address=client_ip,
+    _emit_admin_event(
+        PolicyCatalogMutatedEvent(
+            policy_type="vscode_policy",
+            policy_id=int(profile["id"]),
+            policy_key=str(profile["profile_key"]),
+            action="admin_update_vscode_policy",
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
+            ip_address=get_client_ip(request),
+        )
     )
     return profile
 
@@ -514,16 +596,16 @@ def delete_vscode_control_profile(
             vscode_policy_service.delete_profile(profile_id, conn=conn)
     except VscodePolicyError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    guac_service.invalidate_all_sessions()
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id,
-        admin.username,
-        "admin_delete_vscode_policy",
-        "vscode_policy",
-        profile_id,
-        existing["profile_key"],
-        ip_address=client_ip,
+    _emit_admin_event(
+        PolicyCatalogMutatedEvent(
+            policy_type="vscode_policy",
+            policy_id=int(profile_id),
+            policy_key=str(existing["profile_key"]),
+            action="admin_delete_vscode_policy",
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            ip_address=get_client_ip(request),
+        )
     )
     return {"message": "已删除"}
 
@@ -576,6 +658,13 @@ def list_apps(admin: UserInfo = Depends(require_admin)):
         row["script_python_executable"] = runtime_config.get("python_executable")
         row["script_python_env"] = runtime_config.get("python_env")
     return rows
+
+
+@router.get("/launch-modes")
+def list_launch_modes(admin: UserInfo = Depends(require_admin)):
+    """返回已注册的连接启动策略（支持开闭原则动态发现）。"""
+    _ = admin
+    return {"items": launch_policy_registry.describe_modes()}
 
 
 @router.get("/script-profiles")
@@ -679,13 +768,16 @@ def create_app(
             conn=conn,
         )
         app = _get_app_admin_row(int(app["id"]), conn=conn)
-    guac_service.invalidate_all_sessions()
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_create_app",
-        "app", app["id"], req.name,
-        detail={"security_mode": req.security_mode, "vscode_control_profile_id": req.vscode_control_profile_id},
-        ip_address=client_ip,
+    _emit_admin_event(
+        AppCatalogMutatedEvent(
+            action="admin_create_app",
+            app_id=int(app["id"]),
+            app_name=req.name,
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            detail={"security_mode": req.security_mode, "vscode_control_profile_id": req.vscode_control_profile_id},
+            ip_address=get_client_ip(request),
+        )
     )
     return app
 
@@ -784,19 +876,22 @@ def update_app(
             script_python_env=merged_script.get("script_python_env") if merged_script else None,
             conn=conn,
         )
-    guac_service.invalidate_all_sessions()
-    pool_service.cleanup_invalid_queue_entries(requested_app_id=app_id)
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_update_app",
-        "app", app_id, existing["name"],
-        detail={
-            "security_mode": updates.get("security_mode", existing.get("security_mode")),
-            "vscode_control_profile_id": updates.get(
-                "vscode_control_profile_id", existing.get("vscode_control_profile_id")
-            ),
-        },
-        ip_address=client_ip,
+    _emit_admin_event(
+        AppCatalogMutatedEvent(
+            action="admin_update_app",
+            app_id=app_id,
+            app_name=str(existing["name"]),
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            detail={
+                "security_mode": updates.get("security_mode", existing.get("security_mode")),
+                "vscode_control_profile_id": updates.get(
+                    "vscode_control_profile_id", existing.get("vscode_control_profile_id")
+                ),
+            },
+            ip_address=get_client_ip(request),
+            cleanup_queue_app_id=app_id,
+        )
     )
     return _get_app_admin_row(app_id)
 
@@ -832,12 +927,16 @@ def delete_app(
             script_python_env=None,
             conn=conn,
         )
-    guac_service.invalidate_all_sessions()
-    pool_service.cleanup_invalid_queue_entries(requested_app_id=app_id)
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_delete_app",
-        "app", app_id, existing["name"], ip_address=client_ip,
+    _emit_admin_event(
+        AppCatalogMutatedEvent(
+            action="admin_delete_app",
+            app_id=app_id,
+            app_name=str(existing["name"]),
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            ip_address=get_client_ip(request),
+            cleanup_queue_app_id=app_id,
+        )
     )
     return {"message": "已禁用"}
 
@@ -988,13 +1087,17 @@ def update_user(
     db.execute_update(
         f"UPDATE portal_user SET {', '.join(set_parts)} WHERE id = %(id)s", params,
     )
-    if disabled_user:
-        _release_disabled_user_sessions(user_id)
-    guac_service.invalidate_user_session(f"portal_u{user_id}")
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_update_user",
-        "user", user_id, existing["username"], ip_address=client_ip,
+    _emit_admin_event(
+        UserSecurityMutatedEvent(
+            user_id=user_id,
+            username=str(existing["username"]),
+            action="admin_update_user",
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            disabled=disabled_user,
+            invalidate_guac_session=True,
+            ip_address=get_client_ip(request),
+        )
     )
     return db.execute_query(
         "SELECT id, username, display_name, department, is_admin, is_active FROM portal_user WHERE id = %(id)s",
@@ -1020,12 +1123,17 @@ def delete_user(
     db.execute_update(
         "UPDATE portal_user SET is_active = 0, auth_version = auth_version + 1 WHERE id = %(id)s", {"id": user_id},
     )
-    _release_disabled_user_sessions(user_id)
-    guac_service.invalidate_user_session(f"portal_u{user_id}")
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_delete_user",
-        "user", user_id, existing["username"], ip_address=client_ip,
+    _emit_admin_event(
+        UserSecurityMutatedEvent(
+            user_id=user_id,
+            username=str(existing["username"]),
+            action="admin_delete_user",
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            disabled=True,
+            invalidate_guac_session=True,
+            ip_address=get_client_ip(request),
+        )
     )
     return {"message": "已禁用"}
 
@@ -1094,16 +1202,100 @@ def update_user_acl(
                 {"uid": user_id, "aid": app_id},
                 conn=conn,
             )
-    guac_service.invalidate_all_sessions()
-    pool_service.cleanup_invalid_queue_entries(user_id=user_id)
-
-    client_ip = get_client_ip(request)
-    log_action(
-        admin.user_id, admin.username, "admin_update_acl",
-        "user", user_id, user["username"],
-        detail={"app_ids": app_ids}, ip_address=client_ip,
+    _emit_admin_event(
+        UserAclMutatedEvent(
+            user_id=user_id,
+            username=str(user["username"]),
+            app_ids=tuple(app_ids),
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            ip_address=get_client_ip(request),
+        )
     )
     return {"user_id": user_id, "app_ids": app_ids}
+
+
+@router.get("/apps/{app_id}/acl")
+def get_app_acl(app_id: int, admin: UserInfo = Depends(require_admin)):
+    """获取某应用已授权的用户 ID 列表（支持按应用维度批量授权）。"""
+    _ = admin
+    app = db.execute_query(
+        "SELECT id, name FROM remote_app WHERE id = %(id)s",
+        {"id": app_id},
+        fetch_one=True,
+    )
+    if not app:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "应用不存在")
+    rows = db.execute_query(
+        "SELECT user_id FROM remote_app_acl WHERE app_id = %(aid)s ORDER BY user_id",
+        {"aid": app_id},
+    )
+    return {"app_id": app_id, "user_ids": [int(r["user_id"]) for r in rows]}
+
+
+@router.put("/apps/{app_id}/acl")
+def update_app_acl(
+    app_id: int,
+    req: AppAclUpdateRequest,
+    request: Request,
+    admin: UserInfo = Depends(require_admin),
+):
+    """覆盖式设置某应用授权的用户列表（校验普通用户不可授权管理员桌面，P5 Fail-Closed）。"""
+    app = db.execute_query(
+        """
+        SELECT id, name, remote_app, remote_app_args, security_mode, vscode_control_profile_id, is_active
+        FROM remote_app
+        WHERE id = %(id)s AND is_active = 1
+        """,
+        {"id": app_id},
+        fetch_one=True,
+    )
+    if not app:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "应用不存在或已禁用")
+    _validate_app_security_config(app)
+
+    user_ids = sorted(set(int(uid) for uid in req.user_ids))
+    if user_ids:
+        params = {f"u_{idx}": uid for idx, uid in enumerate(user_ids)}
+        placeholders = ", ".join(f"%({k})s" for k in params)
+        users = db.execute_query(
+            f"SELECT id, username, is_admin FROM portal_user WHERE id IN ({placeholders}) AND is_active = 1",
+            params,
+        )
+        if len(users) != len(user_ids):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "存在不存在或已禁用的用户")
+        if app.get("security_mode") == "admin_desktop":
+            non_admins = [str(u["username"]) for u in users if not _coerce_bool_flag(u.get("is_admin"))]
+            if non_admins:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"普通用户不能授权管理员桌面: {', '.join(non_admins)}",
+                )
+
+    with db.transaction() as conn:
+        db.execute_update(
+            "DELETE FROM remote_app_acl WHERE app_id = %(aid)s",
+            {"aid": app_id},
+            conn=conn,
+        )
+        for uid in user_ids:
+            db.execute_update(
+                "INSERT IGNORE INTO remote_app_acl (user_id, app_id) VALUES (%(uid)s, %(aid)s)",
+                {"uid": uid, "aid": app_id},
+                conn=conn,
+            )
+
+    _emit_admin_event(
+        AppAclMutatedEvent(
+            app_id=app_id,
+            app_name=str(app["name"]),
+            user_ids=tuple(user_ids),
+            actor_id=admin.user_id,
+            actor_username=admin.username,
+            ip_address=get_client_ip(request),
+        )
+    )
+    return {"app_id": app_id, "user_ids": user_ids}
 
 
 # ============================================

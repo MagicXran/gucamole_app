@@ -10,7 +10,9 @@ from backend.database import CONFIG, db
 from backend.models import (
     CaseDetailResponse,
     CaseListItemResponse,
+    CasePublishResponse,
     CaseTransferResponse,
+    CaseWorkspacePublishRequest,
     UserInfo,
 )
 from backend.request_utils import get_client_ip
@@ -32,6 +34,39 @@ def list_cases(_user: UserInfo = Depends(get_current_user)):
 
 def _client_ip(request: Request) -> str:
     return get_client_ip(request)
+
+
+@router.post("/from-workspace", response_model=CasePublishResponse, status_code=201)
+def publish_case_from_workspace(
+    payload: CaseWorkspacePublishRequest,
+    request: Request,
+    user: UserInfo = Depends(get_current_user),
+):
+    try:
+        result = service.publish_case_from_workspace(
+            user_id=user.user_id,
+            source_path=payload.source_path,
+            title=payload.title,
+            summary=payload.summary,
+            app_id=payload.app_id,
+        )
+    except CaseCenterServiceError as exc:
+        _raise_http_error(exc)
+    log_action(
+        user_id=user.user_id,
+        username=user.username,
+        action="publish_case_workspace",
+        target_type="case",
+        target_id=result.get("case_id"),
+        target_name=result["case_uid"],
+        detail={"source_path": payload.source_path, "title": payload.title},
+        ip_address=_client_ip(request),
+    )
+    return {
+        "case_uid": result["case_uid"],
+        "archive_path": result["archive_path"],
+        "asset_count": result["asset_count"],
+    }
 
 
 @router.get("/{case_id}", response_model=CaseDetailResponse)

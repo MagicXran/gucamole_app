@@ -6,11 +6,14 @@ import { createMemoryHistory } from 'vue-router'
 import OnboardingGuideModal from '@/shell/OnboardingGuideModal.vue'
 import PortalShell from '@/shell/PortalShell.vue'
 import {
+  buildSoftwareLaunchHint,
+  notifySoftwareLaunchHint,
   ONBOARDING_STORAGE_KEY,
   openOnboardingGuide,
   REMOTE_USER_SPACE_DISPLAY,
   REMOTE_USER_SPACE_UNC,
   resetOnboardingStateForTests,
+  resolveSmartStepForContext,
 } from '@/shell/useOnboardingGuide'
 import { createPortalRouter } from '@/router'
 import * as computeApi from '@/services/api/compute'
@@ -138,6 +141,34 @@ describe('OnboardingGuideModal', () => {
     await flushPromises()
 
     expect(document.body.querySelector('[data-testid="onboarding-guide-modal"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('provides software-aware launch hints and smart context step resolution', async () => {
+    expect(resolveSmartStepForContext('/compute', false)).toBe(0)
+    expect(resolveSmartStepForContext('/compute', true)).toBe(1)
+    expect(resolveSmartStepForContext('/my/workspace', true)).toBe(2)
+
+    const fluentHint = buildSoftwareLaunchHint('Fluent 2021 R1')
+    expect(fluentHint.dialogKind).toBe('fluent_custom')
+    expect(fluentHint.detail).toContain('U:')
+
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/compute')
+    await router.isReady()
+
+    const wrapper = mount(OnboardingGuideModal, {
+      attachTo: document.body,
+      global: { plugins: [createPinia(), router] },
+    })
+
+    notifySoftwareLaunchHint('Fluent 2021 R1')
+    await flushPromises()
+
+    const toast = document.body.querySelector('[data-testid="software-launch-hint"]')
+    expect(toast).not.toBeNull()
+    expect(toast?.textContent).toContain('Fluent 2021 R1')
+    expect(toast?.textContent).toContain('U:')
     wrapper.unmount()
   })
 })

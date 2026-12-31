@@ -177,6 +177,37 @@ def activity(req: ActivityRequest, user: UserInfo = Depends(get_current_user)):
     return {"ok": True}
 
 
+@router.get("/my-sessions")
+def my_active_sessions(user: UserInfo = Depends(get_current_user)):
+    """返回当前登录用户正在运行的活跃会话列表，供仿真工作台顶部态势条展示。"""
+    rows = db.execute_query(
+        """
+        SELECT s.session_id, s.app_id, s.pool_id, a.name AS app_name,
+               s.started_at, s.last_heartbeat, s.status,
+               TIMESTAMPDIFF(SECOND, s.started_at, NOW()) AS duration_seconds
+        FROM active_session s
+        JOIN remote_app a ON a.id = s.app_id
+        WHERE s.user_id = %(uid)s
+          AND s.status IN ('active', 'reclaim_pending')
+        ORDER BY s.started_at DESC
+        """,
+        {"uid": user.user_id},
+    )
+    items = []
+    for row in rows:
+        items.append({
+            "session_id": str(row["session_id"]),
+            "app_id": int(row["app_id"]),
+            "pool_id": int(row["pool_id"]) if row.get("pool_id") is not None else None,
+            "app_name": str(row.get("app_name") or ""),
+            "started_at": str(row["started_at"]) if row.get("started_at") else "",
+            "last_heartbeat": str(row["last_heartbeat"]) if row.get("last_heartbeat") else "",
+            "status": str(row.get("status") or "active"),
+            "duration_seconds": int(row.get("duration_seconds") or 0),
+        })
+    return {"sessions": items}
+
+
 # ---- 管理监控端点 ----
 
 @admin_monitor_router.get("/overview")

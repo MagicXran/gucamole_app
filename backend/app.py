@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend import configure_logging, log_extra
+from backend.background_jobs import BackgroundJobScheduler
 from scripts.verify_portal_schema import check_live_schema
 
 logger = logging.getLogger(__name__)
@@ -49,8 +50,8 @@ def _get_runtime_config():
     return database_module.CONFIG
 
 
-async def _cleanup_loop(cleanup_interval_seconds: int):
-    """后台循环: 定期清理占用并自动放行队首"""
+def _run_pool_and_worker_maintenance() -> None:
+    """周期性资源池会话清理、Worker 对账与队首放行。"""
     from backend.monitor import (
         cleanup_stale_sessions,
         cleanup_idle_sessions,
@@ -62,44 +63,64 @@ async def _cleanup_loop(cleanup_interval_seconds: int):
         reconcile_stalled_assigned_tasks,
     )
 
+    cleanup_stale_sessions()
+    cleanup_idle_sessions()
+    reconcile_offline_workers()
+    reconcile_stalled_assigned_tasks()
+    probe_runtime_health()
+    dispatch_ready_queue_entries()
+
+
+def _run_upload_cleanup() -> None:
+    """周期性清理过期断点上传临时文件。"""
+    from backend.file_router import cleanup_stale_uploads
+
+    cleanup_stale_uploads()
+
+
+def build_background_job_scheduler(cleanup_interval_seconds: int) -> BackgroundJobScheduler:
+    """装配后台周期任务注册表（新增维护任务只需追加 register）。"""
+    scheduler = BackgroundJobScheduler()
+    scheduler.register("pool_and_worker_maintenance", cleanup_interval_seconds, _run_pool_and_worker_maintenance)
+    scheduler.register("stale_upload_cleanup", APP_UPLOAD_CLEANUP_INTERVAL, _run_upload_cleanup)
+    return scheduler
+
+
+async def _cleanup_loop(cleanup_interval_seconds: int):
+    """兼容旧单测入口：后台定期清理占用并自动放行队首。"""
     while True:
         await asyncio.sleep(cleanup_interval_seconds)
         try:
-            cleanup_stale_sessions()
-            cleanup_idle_sessions()
-            reconcile_offline_workers()
-            reconcile_stalled_assigned_tasks()
-            probe_runtime_health()
-            dispatch_ready_queue_entries()
+            _run_pool_and_worker_maintenance()
         except Exception:
             logger.exception("资源池清理/放行异常")
 
 
 async def _upload_cleanup_loop():
-    """后台循环: 每小时清理过期上传临时文件"""
-    from backend.file_router import cleanup_stale_uploads
-
+    """兼容旧单测入口：每小时清理过期上传临时文件。"""
     while True:
         await asyncio.sleep(APP_UPLOAD_CLEANUP_INTERVAL)
         try:
-            cleanup_stale_uploads()
+            _run_upload_cleanup()
         except Exception:
             logger.exception("清理过期上传异常")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期: 启动后台清理任务"""
+    """应用生命周期: 启动后台任务调度器"""
     configure_logging(logging.INFO)
     cleanup_interval_seconds = int(getattr(app.state, "cleanup_interval_seconds", DEFAULT_CLEANUP_INTERVAL))
-    task = asyncio.create_task(_cleanup_loop(cleanup_interval_seconds))
-    upload_task = asyncio.create_task(_upload_cleanup_loop())
+    scheduler = build_background_job_scheduler(cleanup_interval_seconds)
+    app.state.job_scheduler = scheduler
+    scheduler.start()
     logger.info(
         "Portal 启动完成",
         extra=log_extra(
             "portal_startup",
             cleanup_interval_seconds=cleanup_interval_seconds,
             upload_cleanup_interval_seconds=APP_UPLOAD_CLEANUP_INTERVAL,
+            registered_jobs=[job.name for job in scheduler.list_jobs()],
         ),
     )
     logger.info(
@@ -118,13 +139,7 @@ async def lifespan(app: FastAPI):
     )
     yield
     logger.info("Portal 开始关闭", extra=log_extra("portal_shutdown_started"))
-    task.cancel()
-    upload_task.cancel()
-    for t in (task, upload_task):
-        try:
-            await t
-        except asyncio.CancelledError:
-            pass
+    await scheduler.stop()
     router_mod = sys.modules.get("backend.router")
     guac_svc = getattr(router_mod, "guac_service", None) if router_mod is not None else None
     if guac_svc is not None and hasattr(guac_svc, "aclose"):

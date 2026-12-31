@@ -1,8 +1,11 @@
 import http from '@/services/http'
-import type { BookingCreatePayload, BookingRecord } from '@/modules/my/types/bookings'
+import type { BookingCreatePayload, BookingListQuery, BookingRecord } from '@/modules/my/types/bookings'
 
-export function listBookings() {
-  return http.get<BookingRecord[]>('/api/bookings')
+export function listBookings(params?: BookingListQuery) {
+  if (!params || Object.keys(params).length === 0) {
+    return http.get<BookingRecord[]>('/api/bookings')
+  }
+  return http.get<BookingRecord[]>('/api/bookings', { params })
 }
 
 export function createBooking(payload: BookingCreatePayload) {

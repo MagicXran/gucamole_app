@@ -31,3 +31,11 @@ export function getAdminUserAcl(userId: number) {
 export function updateAdminUserAcl(userId: number, payload: AdminUserAclUpdatePayload) {
   return http.put<AdminUserAclResponse>(`/api/admin/users/${userId}/acl`, payload)
 }
+
+export function getAdminAppAcl(appId: number) {
+  return http.get<{ app_id: number; user_ids: number[] }>(`/api/admin/apps/${appId}/acl`)
+}
+
+export function updateAdminAppAcl(appId: number, payload: { user_ids: number[] }) {
+  return http.put<{ app_id: number; user_ids: number[] }>(`/api/admin/apps/${appId}/acl`, payload)
+}

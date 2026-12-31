@@ -13,14 +13,16 @@ export const useNavigationStore = defineStore('navigation', () => {
 
   function resolveBreadcrumb(path: string): string[] {
     if (path.startsWith('/compute/pools/')) {
-      const computeGroup = menuTree.value.find((group) => group.key === 'compute')
+      const computeGroup = menuTree.value.find((group) => group.key === 'compute' || group.key === 'workbench')
       if (computeGroup) {
         return [computeGroup.title, '应用详情']
       }
     }
 
     if (path.startsWith('/cases/')) {
-      const caseGroup = menuTree.value.find((group) => group.key === 'cases')
+      const caseGroup = menuTree.value.find(
+        (group) => group.key === 'cases' || (group.children || []).some((child) => child.path === '/cases'),
+      )
       if (caseGroup) {
         return [caseGroup.title, '案例详情']
       }

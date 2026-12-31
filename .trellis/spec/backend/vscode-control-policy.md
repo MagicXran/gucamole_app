@@ -26,7 +26,8 @@
 
 - `backend/vscode_policy_service.py` is the only backend owner of control codes, defaults, allowlist dependencies, locked baselines, and effective Guacamole mapping.
 - All current grantable controls default to `true` for a new profile.
-- `C:\PortalProfiles`, `C:\PortalExtensions`, and the `\\tsclient\{user_drive}` template are fixed values; `{user_drive}` is expanded from the sanitized neutral RDPDR drive name (`UserFiles` by default), never from a multibyte Portal display name.
+- `C:\PortalProfiles`, `C:\PortalExtensions`, and the `\\tsclient\{user_drive}` template are fixed values; `{user_drive}` is expanded from the sanitized ASCII RDPDR drive name (`UserSpace` by default; `UserFiles` is historical), never from a multibyte Portal display name.
+- Under `restricted_remoteapp` (`P7` Option B), browser upload/download, printing, and audio input are forced off, while `disable_copy` / `disable_paste` respect per-app admin flags.
 - Executable allowlists contain local absolute Windows executable/script paths; extension entries use `publisher.extension`; network entries use host, host:port, CIDR, or HTTP(S) URL.
 - App/ACL/profile mutations must invalidate all Guacamole sessions.
 - Per-user token reuse remains unchanged: all valid user connections are packaged into one token.
@@ -52,7 +53,7 @@
 - Assert the catalog contains every control exactly once and defaults all to `true`.
 - Assert fixed roots, wildcard, unknown controls, invalid extension/network/executable formats are rejected.
 - Assert users A/B receive different VSCode arguments and no literal `{user_id}` remains.
-- Assert restricted RemoteApp channels are forced strict.
+- Assert restricted RemoteApp channels force browser transfer/printing/audio-input off while honoring per-app clipboard flags (`P7` Option B).
 - Assert ordinary-user ACL cannot include `admin_desktop`.
 - Assert schema migration is idempotent and the schema verifier sees the new table/columns.
 - Run live API smoke against Docker/MySQL after migration.
@@ -86,9 +87,9 @@ The service owns fixed roots, validation, effective permissions, and the only al
 
 - The physical storage and authorization key remains `/drive/portal_u{user_id}`.
 - Every generated RDP connection explicitly sends an ASCII `client-name`; the default is `Workspace` and the effective value is limited to 31 characters.
-- RDPDR uses an ASCII `drive-name`; the default is `UserFiles` and the repository compatibility limit remains 64 characters.
-- The same effective `drive-name` owns RDPDR, automatic `remote-app-dir`, and VSCode workspace expansion.
-- Historical `\\tsclient\GuacDrive` and `\\tsclient\用户数据目录` values are automatic compatibility values. Unrelated explicit application directories are preserved.
+- RDPDR uses an ASCII `drive-name`; the default is `UserSpace` (historical `UserFiles` and `用户空间` are legacy compatibility values) and the repository compatibility limit remains 64 characters.
+- The same effective `drive-name` owns RDPDR and VSCode workspace expansion. RemoteApp `remote-app-dir` is no longer forced to `\\tsclient\*` for all apps (`P6`).
+- Historical `\\tsclient\GuacDrive`, `\\tsclient\用户数据目录`, `\\tsclient\UserFiles`, and `\\tsclient\用户空间` values are normalized out; explicit local application directories (and explicit `\\tsclient\UserSpace`) are preserved.
 - Connection-label changes require persisted token invalidation, backend memory-cache restart, and new Windows sessions.
 - User-facing Portal help says “个人文件空间” and does not expose the internal UNC.
 

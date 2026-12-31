@@ -7,12 +7,14 @@ This file guides Codex, Claude Code, and similar coding agents working in this r
 This is not a blank project and not a generic Guacamole demo. It is a FastAPI-based RemoteApp portal in front of Apache Guacamole:
 
 ```text
-Browser -> Nginx -> FastAPI portal + static frontend
+Browser -> Nginx -> FastAPI portal + Vue 3 SPA (portal_ui/)
                  -> Guacamole web client
                  -> /internal-drive/ X-Accel download
                       -> guacd -> Windows RDP / RemoteApp host
                       -> MySQL 8.0 (Guacamole DB + portal DB)
 ```
+
+Before making tradeoff decisions or starting optimization work, read [PRINCIPLES.md](PRINCIPLES.md) (`P1`–`P9`) and [GOALS.md](GOALS.md) (`G1`–`G5`).
 
 The core promise is simple: users log into the portal, click an app card, and land in a Guacamole RemoteApp session without dealing with Guacamole login or navigation directly.
 
@@ -59,11 +61,9 @@ Do not assume the root `docker-compose.yml` is current. It is an older, smaller 
 
 ### Frontend
 
-- `frontend/index.html`: user portal.
-- `frontend/login.html`: login page.
-- `frontend/admin.html`: admin UI.
-- `frontend/viewer.html`: VTK.js viewer PoC.
-- `frontend/js/app.js`, `frontend/js/login.js`, `frontend/js/admin.js`: plain browser JS, no build step.
+- `portal_ui/`: **canonical** Vue 3 + TypeScript + Pinia + Vite frontend (built to `frontend/portal/` by `deploy/portal.Dockerfile`).
+- `frontend/login.html` and `frontend/viewer.html` (`frontend/js/viewer.bundle.js`): **still live** until migrated into `portal_ui/`.
+- `frontend/index.html`, `frontend/admin.html`, and remaining legacy static JS: **frozen/deprecated** (`/`, `/index.html`, `/admin.html` redirect to `/portal` in `backend/app.py`; do not add new features here).
 
 ### Deploy / Infra
 
@@ -115,9 +115,17 @@ Launch flow rebuilds the external Guacamole base URL from proxy headers when pos
 
 `backend/file_router.py` returns `X-Accel-Redirect`, and `deploy/nginx/conf.d/portal.conf` serves `/internal-drive/` from `/drive/`. If you break that contract, downloads break.
 
-### 5. Drive isolation is per user
+### 5. Drive isolation is per user, labels are ASCII `Workspace` / `UserSpace`
 
-The redirected drive path is `/drive/portal_u{user_id}`. Keep per-user isolation and keep Windows filename restrictions in place.
+The redirected drive path is `/drive/portal_u{user_id}` with fixed ASCII `client-name=Workspace` and `drive-name=UserSpace` (`P6`). Do not force `\\tsclient\*` as `remote_app_dir` for every app; Fluent and similar CAE software use local CWDs (e.g. `C:\Users\Public\Documents`) and map `U:` via host scripts (`EnableLinkedConnections=1` tradeoff documented in `PRINCIPLES.md`). Keep per-user isolation and Windows filename restrictions in place. Under a shared Windows account, security scope is explicitly **一般访问限制**, never multi-tenant hard isolation (`P5`).
+
+### 6. `restricted_remoteapp` clipboard policy is Option B (`P7`)
+
+`backend/router.py` respects per-app `disable_copy` / `disable_paste` flags in `restricted_remoteapp` mode (while still forcing browser upload/download, printing, and audio input off). Over plain HTTP, the popup injects a window-capture paste bridge with `writer.onack` and `normalize-clipboard=windows`.
+
+### 7. Long-running simulation protection (`P1`–`P3`)
+
+Standalone apps (`pool_id IS NULL`) default `orphan_idle_timeout_seconds=0` and `orphan_stale_timeout_seconds=0` in `config/config.json`, `deploy/docker-compose.yml`, and `portal_runtime_setting` (editable on `/portal/admin/pools` with immediate effect). Heartbeat runs in a Web Worker inside the launch popup.
 
 ## Important Tables
 
@@ -125,10 +133,12 @@ Portal-side tables you will touch most often:
 
 - `remote_app`
 - `remote_app_acl`
-- `portal_user`
+- `portal_user` (includes `auth_version` for JWT invalidation)
+- `portal_runtime_setting` (live `orphan_idle_timeout_seconds` / `orphan_stale_timeout_seconds`)
 - `token_cache`
 - `active_session`
 - `audit_log`
+- `resource_pool`, `resource_pool_member`, `launch_queue`, `vscode_control_profile`
 
 Seed dev users from init SQL:
 
@@ -154,20 +164,20 @@ Seed dev users from init SQL:
 
 ## Test Reality
 
-Do not lie to yourself about the current test suite.
+Verified on 2026-12-31:
 
-- `tests/test_file_router.py` is not a normal pytest module. It executes immediately on import and calls `sys.exit()`.
-- Its low-level helper checks run, but its E2E section currently fails with installed `httpx` because sync `httpx.Client` no longer works with the chosen `ASGITransport` usage (`'ASGITransport' object has no attribute 'handle_request'`).
-- `python -m pytest tests\test_file_router.py -v` currently ends in failure for that reason.
-- If you need trustworthy tests, rewrite this file into real pytest tests before claiming green coverage.
+- `.\.venv\Scripts\python.exe -m pytest tests/ -q --tb=short` passes **203/203** (including `tests/test_file_router.py`, which is now a working pytest module with 40/40 tests passing).
+- `npm --prefix portal_ui run typecheck` and `npm --prefix portal_ui test` run the Vue 3 suite (`37` files, `112+` tests).
+- `node --test tests/test_*.mjs` covers the 14 standalone Node contract tests (excluding `test_portal_e2e.mjs` and `test_viewer_dataset_api.mjs`).
+- `deploy/docker-compose.yml` requires `PORTAL_JWT_SECRET` explicitly (no hardcoded fallback); verified by `tests/test_deploy_env_aliases.mjs`.
+- `scripts/verify_portal_schema.py` checks `portal_runtime_setting` alongside the rest of the required schema.
 
 ## Practical Agent Guidance
 
 - Prefer editing existing files over adding layers. This repo is intentionally direct.
-- Stick to FastAPI + plain JS + mysql-connector unless the user explicitly asks for a stack change.
-- If you touch auth, keep JWT payload keys stable: `user_id`, `username`, `display_name`, `is_admin`, `exp`.
-- If you touch launch flow, preserve multi-tab behavior.
-- If you touch admin app/ACL code, think about session cache invalidation first.
+- Stick to FastAPI + Vue 3 (`portal_ui/`) + mysql-connector unless the user explicitly asks for a stack change. Do not add new features to legacy `frontend/index.html` or `frontend/admin.html` (`P8`).
+- If you touch auth, keep JWT payload keys stable: `user_id`, `username`, `display_name`, `is_admin`, `auth_version`, `exp`.
+- If you touch launch flow, preserve multi-tab behavior, Web Worker heartbeat, and `portal_ui`'s self-contained `sessionControl.ts` (do not re-introduce `/js/portal-session-control.js`).
+- If you touch admin app/ACL/policy code, think about session cache invalidation (`invalidate_all_sessions()`) and `auth_version` bumps first.
 - If you touch file APIs, preserve path traversal defenses and Windows reserved-name checks.
-- If you touch frontend pages, remember there is no build pipeline to rescue broken imports or syntax.
-- If you touch deploy files, keep them BOM-free.
+- If you touch deploy files, keep them BOM-free and do not re-add hardcoded secret fallbacks.

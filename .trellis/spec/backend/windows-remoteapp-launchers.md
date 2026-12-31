@@ -4,7 +4,7 @@
 
 ### 1. Scope / Trigger
 
-- Trigger: a Windows application ignores `remote-app-dir`, remembers an unsafe local path, or needs a fixed session-local entry for `\\tsclient\用户空间`.
+- Trigger: a Windows application ignores `remote-app-dir`, remembers an unsafe local path, or needs a fixed session-local entry for the per-user RDPDR share (canonical protocol share name is now ASCII `\\tsclient\UserSpace` per `P6`; the existing `PortalFreeCADLauncher.cs` source still hardcodes legacy `\\tsclient\用户空间` pending Windows-tested migration).
 - Current implementation: app6 publishes `||portal-freecad`, which points to the native `PortalFreeCADLauncher.exe`.
 - This contract does not replace RDPDR, `/drive/portal_u{user_id}`, Windows SID/ACL isolation, or the original application alias.
 

@@ -12,6 +12,7 @@ vi.mock('@/modules/admin/services/api/vscodePolicies', () => ({
 }))
 
 const api = await import('@/modules/admin/services/api/vscodePolicies')
+const { default: AdminVscodePoliciesView } = await import('@/modules/admin/views/AdminVscodePoliciesView.vue')
 
 const catalog = {
   policy_version: 1,
@@ -51,7 +52,6 @@ describe('AdminVscodePoliciesView', () => {
   })
 
   it('defaults every catalog permission to selected and supports clear/reset', async () => {
-    const { default: AdminVscodePoliciesView } = await import('@/modules/admin/views/AdminVscodePoliciesView.vue')
     const wrapper = mount(AdminVscodePoliciesView)
     await flushPromises()
 
@@ -96,7 +96,6 @@ describe('AdminVscodePoliciesView', () => {
       headers: {},
     } as never)
 
-    const { default: AdminVscodePoliciesView } = await import('@/modules/admin/views/AdminVscodePoliciesView.vue')
     const wrapper = mount(AdminVscodePoliciesView)
     await flushPromises()
 

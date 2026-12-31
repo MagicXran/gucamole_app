@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Guacamole RemoteApp Portal — 一个基于 Apache Guacamole 的企业 RemoteApp 门户。通过 Encrypted JSON Auth 将 FastAPI 后端与 Guacamole 集成，用户在 Web 门户中点击应用卡片即可启动远程 Windows RemoteApp (RDP RAIL)。
+Guacamole RemoteApp Portal — 一个基于 Apache Guacamole 的企业 RemoteApp 门户。通过 Encrypted JSON Auth 将 FastAPI 后端与 Guacamole 集成，用户在 Web 门户中点击应用卡片即可启动远程 Windows RemoteApp (RDP RAIL)。设计原则与项目目标见 [PRINCIPLES.md](PRINCIPLES.md) 和 [GOALS.md](GOALS.md)。
 
 ## Architecture
 
@@ -36,7 +36,9 @@ Browser → Nginx (port 80) → ┬─ FastAPI (port 8000): Portal API + 静态�
 - **Per-user token 复用**: Guacamole 用 localStorage 存 `GUAC_AUTH`，多标签共享。所有应用打包进同一 token，`_SessionCache` 双层缓存(内存+DB)避免多标签冲突。
 - **Session 缓存失效**: admin 修改应用/ACL 后必须调用 `guac_service.invalidate_all_sessions()`。
 - **Branding 扩展**: CSS+JS 注入屏蔽 Guacamole 侧边菜单 (Ctrl+Shift+Alt)，防止用户绕过 Portal。
-- **Drive Redirection**: guacd 虚拟磁盘 per-user 隔离 (`/drive/portal_u{id}`)，非本地文件系统映射。
+- **Drive Redirection**: guacd 虚拟磁盘 per-user 隔离 (`/drive/portal_u{id}`)，协议层固定 ASCII `client-name=Workspace`、`drive-name=UserSpace`（不再强制 `\\tsclient\*` 为所有应用工作目录）。
+- **Clipboard Policy (`P7` 选项 B)**: `restricted_remoteapp` 保留管理员按应用开关 `disable_copy` / `disable_paste`（浏览器上传/下载、打印和麦克风仍强制关闭），纯 HTTP 下通过 `window` 捕获层粘贴桥接和 `normalize-clipboard=windows` 支持直接 `Ctrl+V`。
+- **Long-running Session Protection (`P1`–`P3`)**: `orphan_idle_timeout_seconds` 与 `orphan_stale_timeout_seconds` 默认 `0`，支持在 `/portal/admin/pools` 在线修改（存 `portal_runtime_setting`），弹窗心跳运行在 Web Worker 中。
 
 ## Commands
 
@@ -86,11 +88,12 @@ backend/
   audit.py            # 审计日志写入
   models.py           # Pydantic 模型
 
-frontend/             # 纯静态 HTML/JS/CSS (无构建工具)
-  index.html          # 应用门户主页
-  login.html          # 登录页
-  admin.html          # 管理后台 (5 Tab)
-  viewer.html         # VTK.js 3D 查看器 (PoC)
+portal_ui/            # 主线前端: Vue 3 + TypeScript + Pinia + Vite (构建输出至 frontend/portal/)
+frontend/             # 遗留静态页 (仅 login.html 和 viewer.html 仍在用，其余已冻结待下线)
+  login.html          # 登录页 (仍在使用)
+  viewer.html         # VTK.js 3D 查看器 (仍在使用)
+  index.html          # 旧主页 (已重定向至 /portal)
+  admin.html          # 旧管理后台 (已重定向至 /portal/admin/apps)
 
 config/config.json    # 主配置 (DB/API/Guacamole/Auth/Monitor/FileTransfer)
 deploy/               # Docker 部署: compose + Dockerfile + Nginx + initdb
@@ -124,7 +127,9 @@ Portal 核心表: `remote_app`, `remote_app_acl`, `portal_user`, `token_cache`, 
 
 ## Known Gotchas
 
-- **BOM 致命**: Dockerfile/YAML/.env/nginx.conf/SQL 文件 **不能有 BOM**，否则 Docker/Nginx/MySQL 解析失败。仅 Python/HTML/JS/CSS 用 UTF-8-BOM。
+- **BOM 规则**: Dockerfile/YAML/.env/nginx.conf/SQL **不能有 BOM**；Markdown 默认 UTF-8 无 BOM（与 `AGENTS.md` 一致）。
+- **`PORTAL_JWT_SECRET`**: `deploy/docker-compose.yml` 已取消硬编码 fallback，缺失会直接拒绝渲染/启动。
+- **测试现状**: `tests/test_file_router.py` 已是正常 pytest 测试，全量 `pytest tests/` 可直接执行（无需 `--ignore`）。
 - **BAN Extension**: Guacamole 1.6 默认启用暴力破解保护，Docker 反代下所有请求共享 IP，必须 `BAN_ENABLED=false`。
 - **MySQL 执行 SQL 必须** `--default-character-set=utf8mb4`，否则中文双重编码成不可逆乱码。
 - **Nginx X-Accel 中文路径**: Starlette Response header 用 Latin-1，中文路径需 URL encode 每段。

@@ -1,6 +1,10 @@
 import axios from 'axios'
 
 import { PORTAL_TOKEN_KEY } from '@/constants/auth'
+import {
+  DEFAULT_SESSION_RECLAIMED_MESSAGE,
+  buildInlineSessionControlScript,
+} from '@/modules/compute/services/sessionControl'
 import http from '@/services/http'
 
 type LaunchResponse = {
@@ -143,7 +147,7 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
     redirectUrl,
     sessionId,
     token,
-    defaultReclaimMessage: '该会话已被系统回收，请返回门户重新启动',
+    defaultReclaimMessage: DEFAULT_SESSION_RECLAIMED_MESSAGE,
   })
 
   popup.document.open()
@@ -161,8 +165,8 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       'const showClosedOverlay=function(heading,message,btnText){try{const mask=document.createElement("div");mask.setAttribute("style","position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.88);font:15px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei,sans-serif;color:#fff;padding:24px");const box=document.createElement("div");box.setAttribute("style","max-width:460px;width:100%;padding:28px;border-radius:16px;background:#1e293b;border:1px solid rgba(255,255,255,.14);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)");const title=document.createElement("div");title.setAttribute("style","font-size:18px;font-weight:600;margin-bottom:10px;color:#fca5a5");title.textContent=heading;const desc=document.createElement("div");desc.setAttribute("style","color:#e2e8f0;margin-bottom:18px");desc.textContent=message;const btn=document.createElement("button");btn.type="button";btn.textContent=btnText;btn.setAttribute("style","padding:9px 20px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer");btn.addEventListener("click",function(){window.close();});box.appendChild(title);box.appendChild(desc);box.appendChild(btn);mask.appendChild(box);document.body.appendChild(mask);}catch(e){}};' +
       'const closePopupWithNotice=function(message){if(window.__portalClosing){return;}window.__portalClosing=true;stopTimers();notifySessionEnd();showClosedOverlay("会话已断开",message||cfg.defaultReclaimMessage,"关闭标签页");};' +
       'const closePopupAfterAppExit=function(){if(window.__portalClosing){return;}window.__portalClosing=true;stopTimers();notifySessionEnd();showClosedOverlay("应用已退出","远程应用已关闭，正在关闭此标签页...","关闭标签页");try{window.close();}catch(e){}};' +
-      'const fallbackControl={shouldReport:function(){return !window.__portalClosing;},processNetworkError:function(){return {reclaimed:false,message:""};},processResponse:function(status,payload){if(status===409&&payload&&(payload.code==="session_reclaimed"||payload.code==="session_idle_reclaimed")){closePopupWithNotice(typeof payload.detail==="string"&&payload.detail?payload.detail:cfg.defaultReclaimMessage);return {reclaimed:true,message:cfg.defaultReclaimMessage};}return {reclaimed:false,message:""};}};' +
-      'let control=fallbackControl;' +
+      buildInlineSessionControlScript() +
+      'const control=createPortalSessionControl({onReclaimed:closePopupWithNotice});' +
       'let lastActivitySentAt=0;' +
       'let sawGuacConnected=false;' +
       'const checkGuacamoleDisconnect=function(){if(window.__portalClosing){return;}try{const win=frame.contentWindow;const doc=frame.contentDocument;if(!win||!win.angular||!doc){return;}const view=doc.querySelector(".client-view");if(!view){return;}const scope=win.angular.element(view).scope();if(!scope){return;}const clients=scope.clientGroup&&Array.isArray(scope.clientGroup.clients)?scope.clientGroup.clients:(scope.client?[scope.client]:[]);const c=clients[0];const state=c&&c.clientState?String(c.clientState.connectionState||"").toUpperCase():"";if(state==="CONNECTED"){sawGuacConnected=true;return;}if(sawGuacConnected&&state==="DISCONNECTED"){closePopupAfterAppExit();}}catch(e){}};' +
@@ -184,7 +188,6 @@ function renderGuacamoleWindow(popup: Window, appName: string, redirectUrl: stri
       'document.addEventListener("click",function(){activity(false);},true);' +
       'document.addEventListener("click",focusGuacamoleFrame,true);' +
       'document.addEventListener("keydown",function(){activity(false);},true);' +
-      'import("/js/portal-session-control.js").then(function(mod){control=mod.createPortalSessionControl({onReclaimed:closePopupWithNotice});}).catch(function(){});' +
       'window.addEventListener("beforeunload",function(){stopTimers();if(!window.__portalClosing&&control.shouldReport()){notifySessionEnd();}});' +
       '</script></body></html>',
   )

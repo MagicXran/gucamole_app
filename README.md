@@ -26,10 +26,10 @@ GUI RemoteApp 启动不依赖 Worker；Worker 只处理脚本任务、输入快�
 
 当前目标是 **一般访问限制**：
 
-- 普通用户正常使用时只通过用户空间读写业务文件；当前定制 guacd 的 RDPDR 共享名固定为“用户空间”。
+- 普通用户正常使用时通过用户空间读写业务文件；最新代码（见 `PRINCIPLES.md` `P6`）已将协议层 RDPDR 共享名统一为纯 ASCII `UserSpace`（`client-name=Workspace`，底层隔离路径仍为 `/drive/portal_u{user_id}`）。
 - 普通业务连接只发布指定 RemoteApp。
 - 完整桌面和管理工具进入管理员连接域。
-- 关闭普通业务 RemoteApp 的剪贴板、浏览器上传/下载、打印和麦克风等旁路通道。
+- 强制关闭普通业务 RemoteApp 的浏览器上传/下载、打印和麦克风等旁路通道；剪贴板按 `PRINCIPLES.md` `P7`（选项 B：业务效率优先）由管理员按应用单独开关，并在纯 HTTP 下通过无遮挡粘贴桥接支持直接 `Ctrl+V`。
 - Windows 侧通过标准用户、入口策略、NTFS、AppLocker、Firewall 和会话清理降低常见绕过风险。
 
 当前方案不是恶意代码不可突破的多租户硬隔离，原因是普通用户仍可能共享同一个 Windows 账号：
@@ -320,20 +320,20 @@ Portal 用户 2 → /drive/portal_u2
 Portal 用户 3 → /drive/portal_u3
 ```
 
-guacd 只把当前 Portal 用户的目录映射给本次连接。Windows 侧统一使用中文共享名：
+guacd 只把当前 Portal 用户的目录映射给本次连接。最新代码（2026-12-28 起，`P6`）在 Windows 侧统一使用纯 ASCII 共享名：
 
 ```text
-\\tsclient\用户空间
+\\tsclient\UserSpace
 ```
 
 不同 Portal 用户虽然看到相同共享名，但各自会话背后仍分别对应 `/drive/portal_u{user_id}`，不会因此合并目录。
 
-官方 Guacamole 1.6.0 的 RDPDR 设备声明曾按 Unicode 字符数计算 UTF-8 字节长度，直接写入中文会截断。当前部署使用 `nercar-portal-guacd:1.6.0-user-space`，只把共享设备名的长度计算修正为实际 UTF-8 字节数；`drive-name` 固定为“用户空间”，`client-name` 固定为 ASCII `Workspace`，避免 Windows 原生文件对话框把中文 client-name 按本地代码页解码成乱码。原生组合标题因此为 `Workspace 上的 用户空间`。若回退到未打补丁的官方 guacd 镜像，必须把 drive-name 和 UNC 恢复为 `UserFiles` / `\\tsclient\UserFiles`。
+历史版本曾使用中文“用户空间”并搭配 `nercar-portal-guacd:1.6.0-user-space` 的 UTF-8 字节长度补丁。当前 `deploy/docker-compose.yml` 仍保留该镜像名以兼容历史部署，但默认 `client-name=Workspace`、`drive-name=UserSpace` 已全部收敛为纯 ASCII，原生组合标题为 `Workspace 上的 UserSpace`，避免 ANSYS Fluent 等 ANSI/CAE 软件中文路径异常。
 
 ### 8.2 RemoteApp 默认工作目录
 
-- 新建应用把 `remote_app_dir` 留空，由 `backend/router.py` 统一展开为 `\\tsclient\用户空间`。
-- 历史固定值 `\\tsclient\GuacDrive`、`\\tsclient\用户数据目录`、`\\tsclient\UserFiles` 和当前 `\\tsclient\用户空间` 都按自动工作目录处理；显式配置的应用专用目录继续保留。
+- 新建应用不再强制把 `\\tsclient\*` 设成进程启动工作目录（避免 Fluent 等拒绝 UNC CWD 或污染共享目录）；Fluent 等 CAE 软件推荐使用本地目录如 `C:\Users\Public\Documents`，并通过主机脚本 `scripts/configure-rds-remoteapp-host.ps1`（含 `EnableLinkedConnections=1` 选项）映射 `U:` → `\\tsclient\UserSpace`。
+- 历史固定值 `\\tsclient\GuacDrive`、`\\tsclient\用户数据目录`、`\\tsclient\UserFiles` 和 `\\tsclient\用户空间` 在路由层按自动/废弃值清理为空字符串；显式配置的应用专用目录与 `\\tsclient\UserSpace` 继续保留。
 - 每个 Portal 用户的 guacd `drive-path` 仍固定指向各自 `/drive/portal_u{user_id}`，隔离依据是底层路径而不是共享名。
 - Guacamole 的 `remote-app-dir` 只定义 RemoteApp 进程的启动工作目录。第三方软件可以忽略当前目录，Windows/应用自己的“打开/另存为”对话框也可能记忆其他位置；需要强制文件对话框或打开特定文件时，应使用应用参数或受控 Launcher，而不是把 `remote-app-dir` 当成硬限制。
 
@@ -445,7 +445,7 @@ Windows RemoteApp 进程不经过 Portal 文件 API。允许的 Windows 应用�
 
 | 模式 | 使用者 | 行为 |
 |---|---|---|
-| `restricted_remoteapp` | 普通业务应用 | RemoteApp 必须非空；强制关闭双向剪贴板、浏览器上传/下载、打印和音频输入 |
+| `restricted_remoteapp` | 普通业务应用 | RemoteApp 必须非空；强制关闭浏览器上传/下载、打印和音频输入；剪贴板复制/粘贴按应用开关控制（`P7` 选项 B） |
 | `restricted_vscode` | 受控开发环境 | 固定个人文件空间工作区和每 Portal 用户独立 profile/extensions，权限由 `vscode_control_profile` 计算 |
 | `admin_desktop` | 管理员 | 允许完整桌面；普通用户查询和 ACL 更新均拒绝 |
 
@@ -456,7 +456,7 @@ VSCode 当前生成的核心参数类似：
 --extensions-dir="C:\PortalExtensions\{user_id}"
 --disable-gpu
 --disable-workspace-trust
-"\\tsclient\用户空间"
+"\\tsclient\UserSpace"
 ```
 
 Windows 主机还要为对应 Portal 用户写入：

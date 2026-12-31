@@ -62,6 +62,37 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('postMonitor("/api/monitor/heartbeat")')
     expect(html).toContain('window.__portalHeartbeatWorker.terminate()')
     expect(html).not.toContain('__portal-paste-helper')
+    expect(html).toContain('createPortalSessionControl')
+    expect(html).not.toContain('/js/portal-session-control.js')
+  })
+
+  it('detects reclaim codes once and ignores transient network errors', async () => {
+    const {
+      DEFAULT_SESSION_RECLAIMED_MESSAGE,
+      createPortalSessionControl,
+      detectSessionReclaimed,
+    } = await import('@/modules/compute/services/sessionControl')
+
+    expect(detectSessionReclaimed(503, { code: 'service_unavailable' })).toEqual({
+      reclaimed: false,
+      message: '',
+    })
+    const notices: string[] = []
+    const control = createPortalSessionControl({
+      onReclaimed(message) {
+        notices.push(message)
+      },
+    })
+    expect(control.processNetworkError()).toEqual({ reclaimed: false, message: '' })
+    expect(control.shouldReport()).toBe(true)
+    expect(control.processResponse(409, { code: 'session_idle_reclaimed' })).toEqual({
+      reclaimed: true,
+      message: DEFAULT_SESSION_RECLAIMED_MESSAGE,
+    })
+    control.processResponse(409, { code: 'session_reclaimed', detail: 'ignored duplicate' })
+    expect(control.isStopped()).toBe(true)
+    expect(control.shouldReport()).toBe(false)
+    expect(notices).toEqual([DEFAULT_SESSION_RECLAIMED_MESSAGE])
   })
 
   it('surfaces server detail instead of generic 409 text', async () => {

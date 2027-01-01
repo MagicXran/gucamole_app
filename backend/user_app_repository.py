@@ -85,9 +85,18 @@ class MySQLUserAppRepository:
         sql = f"SELECT id, name, app_code, business_category FROM catalog_app WHERE {' AND '.join(clauses)} LIMIT 1"
         return self._db.execute_query(sql, params, fetch_one=True, conn=conn)
 
-    def find_app_by_code(self, app_code: str, *, exclude_app_id: int | None = None, conn=None) -> dict[str, Any] | None:
-        clauses = ["app_code = %(code)s", "review_status <> 'archived'"]
-        params: dict[str, Any] = {"code": app_code}
+    def find_app_by_code(
+        self,
+        app_code: str,
+        *,
+        exclude_app_id: int | None = None,
+        include_archived: bool = False,
+        conn=None,
+    ) -> dict[str, Any] | None:
+        clauses = ["(app_code = %(code)s OR app_key = %(app_key)s)"]
+        if not include_archived:
+            clauses.append("review_status <> 'archived'")
+        params: dict[str, Any] = {"code": app_code, "app_key": f"user-app-{app_code}"}
         if exclude_app_id is not None:
             clauses.append("id <> %(exclude_id)s")
             params["exclude_id"] = exclude_app_id

@@ -463,17 +463,25 @@ class UserAppService:
         package_sha256 = payload.get("package_sha256")
         package_size_bytes = payload.get("package_size_bytes")
         staged_token = payload.get("staged_upload_token")
-        if staged_token:
-            package_rel_path, package_sha256, package_size_bytes, entry_file = self._promote_staged_package(
-                staged_token=staged_token,
-                app_code=app_code,
-                app_name=name,
-                version=version,
-                runtime_kind=runtime_kind,
-                entry_file=entry_file,
-            )
 
         with self._repo.dedup_lock() as conn:
+            try:
+                code_taken = self._repo.find_app_by_code(app_code, include_archived=True, conn=conn)
+            except TypeError:
+                code_taken = self._repo.find_app_by_code(app_code, conn=conn)
+            if code_taken:
+                app_code = f"{app_code[:40]}-{uuid.uuid4().hex[:6]}"
+
+            if staged_token:
+                package_rel_path, package_sha256, package_size_bytes, entry_file = self._promote_staged_package(
+                    staged_token=staged_token,
+                    app_code=app_code,
+                    app_name=name,
+                    version=version,
+                    runtime_kind=runtime_kind,
+                    entry_file=entry_file,
+                )
+
             self._check_dedup_constraints(
                 name=name,
                 business_category=category,
@@ -481,8 +489,6 @@ class UserAppService:
                 normalized_entry_url=norm_entry_url,
                 conn=conn,
             )
-            if self._repo.find_app_by_code(app_code, conn=conn):
-                app_code = f"{app_code[:40]}-{uuid.uuid4().hex[:6]}"
 
             app_row = self._repo.create_app(
                 {

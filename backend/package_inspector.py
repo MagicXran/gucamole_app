@@ -77,10 +77,16 @@ def validate_app_code(code: str) -> str:
 
 
 def slugify_app_code(name: str, fallback_suffix: str = "app") -> str:
-    ascii_part = re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-")
+    raw = str(name or "").strip()
+    ascii_part = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    has_non_ascii = any(ord(ch) > 127 for ch in raw)
+    digest = hashlib.sha256((raw or fallback_suffix).encode("utf-8")).hexdigest()[:8]
+    if has_non_ascii:
+        if len(ascii_part) >= 2:
+            return f"{ascii_part[:36].rstrip('-')}-{digest[:6]}"
+        return f"sim-{digest}"
     if len(ascii_part) >= 2:
         return ascii_part[:48].rstrip("-")
-    digest = hashlib.sha256(str(name or fallback_suffix).encode("utf-8")).hexdigest()[:8]
     return f"sim-{digest}"
 
 

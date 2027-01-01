@@ -72,7 +72,9 @@ describe('Three-card no-manifest app upload flow', () => {
 
     expect(wrapper.get('[data-testid="upload-inspect-summary"]').text()).toContain('calc.zip')
     expect(wrapper.get('[data-testid="upload-entry-select"]').text()).toContain('index.html')
+    expect(wrapper.get('[data-testid="upload-multi-entry-hint"]').text()).toContain('2 个入口文件')
 
+    await wrapper.get('[data-testid="upload-entry-select"]').setValue('demo.html')
     await wrapper.get('[data-testid="upload-submit-review"]').trigger('click')
     await flushPromises()
 
@@ -81,11 +83,45 @@ describe('Three-card no-manifest app upload flow', () => {
         business_category: 'compute_tool',
         runtime_kind: 'static_h5',
         name: '公式计算器',
-        entry_file: 'index.html',
+        entry_file: 'demo.html',
         staged_upload_token: 'tok123',
       }),
     )
     expect(submitSpy).toHaveBeenCalledWith(9)
+  })
+
+  it('overrides default JSON Content-Type header with multipart/form-data for FormData uploads', async () => {
+    const { default: http } = await import('@/services/http')
+    const captured: Array<{ headers: Record<string, unknown>; isFormData: boolean }> = []
+    const originalAdapter = http.defaults.adapter
+    http.defaults.adapter = async (config) => {
+      captured.push({
+        headers: config.headers as unknown as Record<string, unknown>,
+        isFormData: config.data instanceof FormData,
+      })
+      return {
+        data: { staged_upload_token: 'ok' },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      }
+    }
+    try {
+      await userAppsApi.uploadAndInspectPackage(
+        'static_h5',
+        new File(['zip'], 'multi.zip', { type: 'application/zip' }),
+      )
+    } finally {
+      http.defaults.adapter = originalAdapter
+    }
+    expect(captured).toHaveLength(1)
+    expect(captured[0].isFormData).toBe(true)
+    const contentType =
+      typeof (captured[0].headers as { get?: (key: string) => unknown }).get === 'function'
+        ? (captured[0].headers as { get: (key: string) => unknown }).get('Content-Type')
+        : captured[0].headers['Content-Type']
+    expect(contentType).toBe('multipart/form-data')
   })
 
   it('switches SimulationAppsHubView to upload management tab and displays three cards', async () => {

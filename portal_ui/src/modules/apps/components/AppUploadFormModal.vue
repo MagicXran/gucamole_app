@@ -129,6 +129,9 @@
               :placeholder="defaultEntryPlaceholder"
               data-testid="upload-entry-input"
             >
+            <small v-if="entryCandidates.length > 1" class="field__hint" data-testid="upload-multi-entry-hint">
+              已识别 {{ entryCandidates.length }} 个入口文件，请手动下拉选择本次发布的主入口。
+            </small>
           </label>
         </template>
 
@@ -447,6 +450,7 @@ async function handleFileChange(event: Event) {
     errorMessage.value = extractError(error, '上传探包失败')
   } finally {
     uploading.value = false
+    input.value = ''
   }
 }
 
@@ -487,9 +491,26 @@ function buildFormConfig(): Record<string, unknown> {
 
 function extractError(error: unknown, fallback: string) {
   if (error && typeof error === 'object' && 'response' in error) {
-    const resp = (error as { response?: { data?: { detail?: { message?: string } | string } } }).response
+    const resp = (error as {
+      response?: {
+        data?: {
+          detail?: { message?: string } | Array<{ msg?: string; loc?: Array<string | number> }> | string
+        }
+      }
+    }).response
     const detail = resp?.data?.detail
     if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      if (detail.length > 0) {
+        return detail
+          .map((item) => {
+            const field = Array.isArray(item.loc) ? item.loc.filter((part) => part !== 'body').join('.') : ''
+            return field ? `${field}: ${item.msg || '参数无效'}` : (item.msg || '参数无效')
+          })
+          .join('；')
+      }
+      return fallback
+    }
     if (detail && typeof detail === 'object' && detail.message) return detail.message
   }
   return error instanceof Error ? error.message : fallback
@@ -601,6 +622,11 @@ function submitForm() {
 
 .field__warn {
   color: var(--portal-warning);
+  font-size: 11.5px;
+}
+
+.field__hint {
+  color: var(--portal-muted);
   font-size: 11.5px;
 }
 

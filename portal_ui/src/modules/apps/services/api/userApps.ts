@@ -35,7 +35,9 @@ export function uploadAndInspectPackage(runtimeKind: RuntimeKind, file: File) {
   const formData = new FormData()
   formData.append('runtime_kind', runtimeKind)
   formData.append('file', file)
-  return http.post<UploadInspectResult>('/api/user-apps/upload-inspect', formData)
+  return http.post<UploadInspectResult>('/api/user-apps/upload-inspect', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
 }
 
 export function createUserAppDraft(payload: UserAppDraftPayload) {

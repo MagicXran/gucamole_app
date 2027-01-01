@@ -10,6 +10,12 @@ const http = axios.create({
 })
 
 http.interceptors.request.use((config) => {
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    const headers = AxiosHeaders.from(config.headers)
+    headers.set('Content-Type', 'multipart/form-data')
+    config.headers = headers
+  }
+
   const token = localStorage.getItem(PORTAL_TOKEN_KEY)
 
   if (token) {

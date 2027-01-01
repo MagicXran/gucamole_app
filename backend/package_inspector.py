@@ -118,6 +118,22 @@ def _validate_archive_member_path(raw_name: str) -> PurePosixPath:
     return pure
 
 
+def _decode_zip_filename(info: zipfile.ZipInfo) -> str:
+    """兼容 Windows 压缩工具生成的 GBK/GB18030 中文文件名，避免被误解为 CP437 乱码。"""
+    if info.flag_bits & 0x800:
+        return info.filename
+    try:
+        raw = info.filename.encode("cp437")
+    except UnicodeEncodeError:
+        return info.filename
+    for encoding in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return info.filename
+
+
 def inspect_zip_archive(
     zip_path: Path,
     *,
@@ -142,10 +158,11 @@ def inspect_zip_archive(
 
             # 检测 POSIX symlink
             unix_mode = (info.external_attr >> 16) & 0o170000
+            member_name = _decode_zip_filename(info)
             if unix_mode == 0o120000:
-                raise PackageInspectionError(f"压缩包不允许包含符号链接: {info.filename}")
+                raise PackageInspectionError(f"压缩包不允许包含符号链接: {member_name}")
 
-            pure = _validate_archive_member_path(info.filename)
+            pure = _validate_archive_member_path(member_name)
             if info.is_dir():
                 continue
 
@@ -181,14 +198,15 @@ def safe_extract_zip(zip_path: Path, target_dir: Path) -> None:
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
             unix_mode = (info.external_attr >> 16) & 0o170000
+            member_name = _decode_zip_filename(info)
             if unix_mode == 0o120000:
-                raise PackageInspectionError(f"压缩包不允许包含符号链接: {info.filename}")
-            pure = _validate_archive_member_path(info.filename)
+                raise PackageInspectionError(f"压缩包不允许包含符号链接: {member_name}")
+            pure = _validate_archive_member_path(member_name)
             if not pure.parts:
                 continue
             dest = (target_root / Path(*pure.parts)).resolve()
             if dest != target_root and not str(dest).startswith(str(target_root) + os.sep):
-                raise PackageInspectionError(f"解压目标越界: {info.filename}")
+                raise PackageInspectionError(f"解压目标越界: {member_name}")
             if info.is_dir():
                 dest.mkdir(parents=True, exist_ok=True)
                 continue

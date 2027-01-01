@@ -137,3 +137,30 @@ def test_svg_sanitizer_and_ssrf_url_guard_and_safe_args():
         validate_safe_args_template("--work {unknown_token}")
     with pytest.raises(PackageInspectionError):
         validate_safe_args_template("a && calc.exe")
+
+
+def test_zip_inspector_and_extract_decode_gbk_chinese_filenames(tmp_path: Path):
+    from backend.package_inspector import safe_extract_zip
+
+    # 构造字节级真实 Windows GBK(flag_bits=0) ZIP，验证多入口中文文件名不乱码
+    zip_path = tmp_path / "win_gbk_multi.zip"
+    names = ["工具一/入口.html", "工具二/计算器.html", "汇总导航.html"]
+    placeholders = [f"p{i}{'x' * (len(n.encode('gb18030')) - 2)}" for i, n in enumerate(names)]
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for ph, name in zip(placeholders, names):
+            zf.writestr(ph, f"<h1>{name}</h1>".encode("utf-8"))
+    raw_zip = zip_path.read_bytes()
+    for ph, name in zip(placeholders, names):
+        raw_zip = raw_zip.replace(ph.encode("ascii"), name.encode("gb18030"))
+    zip_path.write_bytes(raw_zip)
+
+    res = inspect_zip_archive(zip_path)
+    assert res["suggested_html"] == "汇总导航.html"
+    assert res["html_candidates"] == ["汇总导航.html", "工具一/入口.html", "工具二/计算器.html"]
+
+    out_dir = tmp_path / "extracted"
+    safe_extract_zip(zip_path, out_dir)
+    for name in names:
+        extracted = out_dir / name
+        assert extracted.is_file(), f"Missing extracted file: {extracted}"
+        assert name in extracted.read_text(encoding="utf-8")

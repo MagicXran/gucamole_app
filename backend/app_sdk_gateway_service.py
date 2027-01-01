@@ -122,10 +122,13 @@ class AppSdkGatewayService:
         launch_url = ""
         target_origin = ""
         if runtime_kind == "static_h5":
+            from urllib.parse import quote
+
             rel = str(ver.get("package_rel_path") or "").strip("/")
             entry = str(ver.get("entry_file") or "index.html").lstrip("/")
             base = self._sandbox_base_url(portal_host, scheme)
-            launch_url = f"{base}/{rel}/{entry}" if rel else ""
+            encoded_path = "/".join(quote(seg, safe="") for seg in f"{rel}/{entry}".split("/") if seg)
+            launch_url = f"{base}/{encoded_path}" if rel else ""
             target_origin = base
         elif runtime_kind == "external_web":
             raw_url = str(ver.get("normalized_entry_url") or "")

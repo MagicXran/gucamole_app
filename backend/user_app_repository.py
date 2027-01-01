@@ -30,22 +30,31 @@ class MySQLUserAppRepository:
         if hasattr(self._db, "get_connection"):
             conn = self._db.get_connection()
             cursor = None
+            locked = False
             try:
                 cursor = conn.cursor(dictionary=True)
                 cursor.execute("SELECT GET_LOCK(%(lock_name)s, 5) AS locked", {"lock_name": lock_name})
                 row = cursor.fetchone() or {"locked": 0}
                 if int(row.get("locked") or 0) != 1:
                     raise RuntimeError("应用目录繁忙，请稍后重试")
+                locked = True
                 yield conn
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
             finally:
                 try:
-                    if cursor is not None:
+                    if locked and cursor is not None:
                         cursor.execute("SELECT RELEASE_LOCK(%(lock_name)s) AS released", {"lock_name": lock_name})
                         cursor.fetchone()
                 finally:
                     if cursor is not None:
                         cursor.close()
-                conn.close()
+                    conn.close()
             return
         yield None
 

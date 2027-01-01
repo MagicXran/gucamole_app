@@ -252,3 +252,71 @@ def test_seven_state_review_lock_replace_and_admin_force_unpublish(tmp_path: Pat
     with pytest.raises(DomainError) as repub_exc:
         service.author_republish(app_id, actor_id=2, is_admin=False)
     assert repub_exc.value.status_code == 403
+
+
+def test_mysql_dedup_lock_commits_and_rolls_back_transactions():
+    from backend.user_app_repository import MySQLUserAppRepository
+
+    events: list[str] = []
+
+    class FakeCursor:
+        def __init__(self, lock_result: int):
+            self._lock_result = lock_result
+            self._last_sql = ""
+
+        def execute(self, sql, params=None):
+            self._last_sql = sql
+            if "GET_LOCK" in sql:
+                events.append("get_lock")
+            elif "RELEASE_LOCK" in sql:
+                events.append("release_lock")
+
+        def fetchone(self):
+            if "GET_LOCK" in self._last_sql:
+                return {"locked": self._lock_result}
+            return {"released": 1}
+
+        def close(self):
+            events.append("cursor_close")
+
+    class FakeConn:
+        def __init__(self, lock_result: int = 1):
+            self._lock_result = lock_result
+
+        def cursor(self, dictionary: bool = False):
+            return FakeCursor(self._lock_result)
+
+        def commit(self):
+            events.append("commit")
+
+        def rollback(self):
+            events.append("rollback")
+
+        def close(self):
+            events.append("conn_close")
+
+    class FakePoolDB:
+        def __init__(self, lock_result: int = 1):
+            self._lock_result = lock_result
+
+        def get_connection(self):
+            return FakeConn(self._lock_result)
+
+    repo = MySQLUserAppRepository(FakePoolDB(lock_result=1))
+    with repo.dedup_lock() as conn:
+        assert conn is not None
+        events.append("work")
+    assert events == ["get_lock", "work", "commit", "release_lock", "cursor_close", "conn_close"]
+
+    events.clear()
+    with pytest.raises(RuntimeError, match="boom"):
+        with repo.dedup_lock():
+            raise RuntimeError("boom")
+    assert events == ["get_lock", "rollback", "release_lock", "cursor_close", "conn_close"]
+
+    events.clear()
+    busy_repo = MySQLUserAppRepository(FakePoolDB(lock_result=0))
+    with pytest.raises(RuntimeError, match="繁忙"):
+        with busy_repo.dedup_lock():
+            events.append("should_not_run")
+    assert events == ["get_lock", "rollback", "cursor_close", "conn_close"]

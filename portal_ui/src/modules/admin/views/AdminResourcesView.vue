@@ -17,7 +17,8 @@
     <div class="admin-hub__body">
       <AdminPoolsView v-if="activeTab === 'pools'" />
       <AdminAppsView v-else-if="activeTab === 'apps'" />
-      <AdminUserAppPolicyCard v-else />
+      <AdminUserAppPolicyCard v-else-if="activeTab === 'app-policies'" />
+      <AdminPlatformTimelinePanel v-else />
     </div>
   </section>
 </template>
@@ -33,6 +34,9 @@ import AdminPoolsView from '@/modules/admin/views/AdminPoolsView.vue'
 const AdminUserAppPolicyCard = defineAsyncComponent(
   () => import('@/modules/admin/components/AdminUserAppPolicyCard.vue'),
 )
+const AdminPlatformTimelinePanel = defineAsyncComponent(
+  () => import('@/modules/admin/components/AdminPlatformTimelinePanel.vue'),
+)
 
 const route = useRoute()
 const router = useRouter()
@@ -41,11 +45,13 @@ const tabs: TabItem[] = [
   { value: 'pools', label: '容量池与保活策略' },
   { value: 'apps', label: '运行实例管理' },
   { value: 'app-policies', label: '自研 App 管控策略' },
+  { value: 'platform-sdk', label: '平台版本与 SDK 发布' },
 ]
 
 function resolveTab(): string {
   if (route.query.tab === 'apps') return 'apps'
   if (route.query.tab === 'app-policies') return 'app-policies'
+  if (route.query.tab === 'platform-sdk') return 'platform-sdk'
   return 'pools'
 }
 

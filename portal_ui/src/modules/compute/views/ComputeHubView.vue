@@ -2,8 +2,8 @@
   <section class="compute-hub ui-surface">
     <header class="compute-hub__header">
       <div>
-        <h1>仿真工作台</h1>
-        <p>统一管理与启动商业 CAE/CAD 软件、自研仿真 APP 与计算工具，支持多标签并行计算。</p>
+        <h1>仿真资源</h1>
+        <p>统一管理与启动商业 CAE/CAD 软件与共享计算工具资源池，支持多标签并行计算。</p>
       </div>
       <div class="compute-hub__quick-actions">
         <button
@@ -28,8 +28,8 @@
 
     <div class="compute-hub__kpi-strip ui-tabular" aria-label="仿真资源概览" data-testid="compute-kpi-strip">
       <div class="compute-kpi">
-        <span class="compute-kpi__label">授权仿真应用</span>
-        <strong class="compute-kpi__value">{{ computeStore.apps.length }}</strong>
+        <span class="compute-kpi__label">授权仿真资源</span>
+        <strong class="compute-kpi__value">{{ resourceApps.length }}</strong>
       </div>
       <div class="compute-kpi">
         <span class="compute-kpi__label">立即可用</span>
@@ -151,14 +151,14 @@ function togglePin(appId: number) {
   }
 }
 
-const readyAppsCount = computed(() => computeStore.apps.filter((app) => app.has_capacity).length)
+const readyAppsCount = computed(() => resourceApps.value.filter((app) => app.has_capacity).length)
 const totalQueuedCount = computed(() =>
-  computeStore.apps.reduce((sum, app) => sum + Number(app.queued_count || 0), 0),
+  resourceApps.value.reduce((sum, app) => sum + Number(app.queued_count || 0), 0),
 )
 
 function resolveInitialCategory(): string {
   const queryKind = typeof route.query.kind === 'string' ? route.query.kind : ''
-  if (queryKind === 'commercial_software' || queryKind === 'simulation_app' || queryKind === 'compute_tool') {
+  if (queryKind === 'commercial_software' || queryKind === 'compute_tool') {
     return queryKind
   }
   return 'all'
@@ -166,10 +166,14 @@ function resolveInitialCategory(): string {
 
 const activeCategory = ref<string>(resolveInitialCategory())
 
+const resourceApps = computed(() =>
+  computeStore.filteredApps.filter((app) => app.app_kind !== 'simulation_app'),
+)
+
 const categoryTabs = computed<TabItem[]>(() => {
-  const all = computeStore.filteredApps
+  const all = resourceApps.value
   const pinnedCount = all.filter((app) => pinnedIds.value.has(app.id)).length
-  const tabs: TabItem[] = [{ value: 'all', label: '全部应用', count: all.length }]
+  const tabs: TabItem[] = [{ value: 'all', label: '全部资源', count: all.length }]
   if (pinnedCount > 0) {
     tabs.push({ value: 'pinned', label: '★ 常用收藏', count: pinnedCount })
   }
@@ -178,11 +182,6 @@ const categoryTabs = computed<TabItem[]>(() => {
       value: 'commercial_software',
       label: '商业软件',
       count: all.filter((app) => !app.app_kind || app.app_kind === 'commercial_software').length,
-    },
-    {
-      value: 'simulation_app',
-      label: '仿真 APP',
-      count: all.filter((app) => app.app_kind === 'simulation_app').length,
     },
     {
       value: 'compute_tool',
@@ -194,7 +193,7 @@ const categoryTabs = computed<TabItem[]>(() => {
 })
 
 const visibleApps = computed(() => {
-  const all = computeStore.filteredApps
+  const all = resourceApps.value
   let filtered = all
   if (activeCategory.value === 'pinned') {
     filtered = all.filter((app) => pinnedIds.value.has(app.id))

@@ -119,6 +119,17 @@ describe('SDK center Vue pages', () => {
       data: details[packageId as keyof typeof details],
       headers: {},
     }) as never)
+    vi.spyOn(sdkApi, 'getSimulationAppSdkSpec').mockResolvedValue({
+      data: {
+        spec_version: '1.0.0',
+        updated_at: '2027-01-01',
+        runtime_matrix: [],
+        lifecycle_endpoints: [],
+        local_env_vars: [],
+        error_codes: [],
+      },
+      headers: {},
+    } as never)
   })
 
   it('registers SDK routes and resolves SDK breadcrumbs without changing compute default', async () => {
@@ -126,12 +137,13 @@ describe('SDK center Vue pages', () => {
     const navigationStore = useNavigationStore()
 
     expect(navigationStore.defaultPath).toBe('/compute/commercial')
-    expect(navigationStore.resolveBreadcrumb('/sdk/cloud')).toEqual(['SDK中心', '云平台SDK'])
-    expect(navigationStore.resolveBreadcrumb('/sdk/simulation-app')).toEqual(['SDK中心', '仿真AppSDK'])
+    expect(navigationStore.resolveBreadcrumb('/sdk/platform')).toEqual(['仿真 SDK', '平台 SDK'])
+    expect(navigationStore.resolveBreadcrumb('/sdk/cloud')).toEqual(['仿真 SDK', '平台 SDK'])
+    expect(navigationStore.resolveBreadcrumb('/sdk/simulation-app')).toEqual(['仿真 SDK', '仿真 App SDK'])
 
     await router.push('/sdk/cloud')
     await router.isReady()
-    expect(router.currentRoute.value.path).toBe('/sdk/cloud')
+    expect(router.currentRoute.value.path).toBe('/sdk/platform')
 
     await router.push('/sdk/simulation-app')
     expect(router.currentRoute.value.path).toBe('/sdk/simulation-app')
@@ -189,6 +201,8 @@ describe('SDK center Vue pages', () => {
       },
     })
     await flushPromises()
+    await wrapper.get('[data-testid="app-sdk-tab-packages"]').trigger('click')
+    await flushPromises()
 
     expect(sdkApi.getSdkPackages).toHaveBeenCalledWith('simulation_app')
     expect(sdkApi.getSdkPackageDetail).toHaveBeenCalledWith(2)
@@ -224,6 +238,8 @@ describe('SDK center Vue pages', () => {
         plugins: [router],
       },
     })
+    await flushPromises()
+    await simulationWrapper.get('[data-testid="app-sdk-tab-packages"]').trigger('click')
     await flushPromises()
 
     expect((simulationWrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe('')
@@ -269,6 +285,8 @@ describe('SDK center Vue pages', () => {
       data: packages.filter((item) => item.package_kind === 'simulation_app'),
       headers: {},
     })
+    await flushPromises()
+    await simulationWrapper.get('[data-testid="app-sdk-tab-packages"]').trigger('click')
     await flushPromises()
 
     expect(simulationWrapper.text()).toContain('仿真 App SDK')
@@ -329,6 +347,8 @@ describe('SDK center Vue pages', () => {
         plugins: [router],
       },
     })
+    await flushPromises()
+    await simulationWrapper.get('[data-testid="app-sdk-tab-packages"]').trigger('click')
     await flushPromises()
 
     expect(simulationWrapper.text()).not.toContain('加载版本中...')

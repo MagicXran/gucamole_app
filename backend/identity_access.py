@@ -13,10 +13,19 @@ BASE_MENU_TREE = [
         "key": "workbench",
         "title": "工作台",
         "children": [
-            {"key": "compute-hub", "title": "仿真工作台", "path": "/compute"},
+            {"key": "compute-hub", "title": "仿真资源", "path": "/compute"},
+            {"key": "simulation-apps", "title": "仿真 App", "path": "/apps"},
             {"key": "my-workspace", "title": "用户空间", "path": "/my/workspace"},
             {"key": "my-bookings", "title": "资源预约", "path": "/my/bookings"},
             {"key": "cases", "title": "算例库", "path": "/cases"},
+        ],
+    },
+    {
+        "key": "sdk",
+        "title": "仿真 SDK",
+        "children": [
+            {"key": "sdk-platform", "title": "平台 SDK", "path": "/sdk/platform"},
+            {"key": "sdk-simulation-app", "title": "仿真 App SDK", "path": "/sdk/simulation-app"},
         ],
     },
 ]

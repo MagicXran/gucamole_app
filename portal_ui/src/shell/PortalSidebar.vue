@@ -55,6 +55,15 @@
               <path d="M5 3.5h7.5L16 7v9.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
               <path d="M7 10.5h6M7 13.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </template>
+            <template v-else-if="iconKind(child.key) === 'apps'">
+              <rect x="3" y="3" width="6" height="6" rx="1.4" stroke="currentColor" stroke-width="1.6" />
+              <rect x="11" y="3" width="6" height="6" rx="1.4" stroke="currentColor" stroke-width="1.6" />
+              <rect x="3" y="11" width="6" height="6" rx="1.4" stroke="currentColor" stroke-width="1.6" />
+              <path d="M14 11v6M11 14h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </template>
+            <template v-else-if="iconKind(child.key) === 'sdk'">
+              <path d="m7 6-4 4 4 4M13 6l4 4-4 4M11 4 9 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </template>
             <template v-else-if="iconKind(child.key) === 'resources'">
               <path d="M10 3 17 6.8 10 10.6 3 6.8 10 3ZM3 10.8l7 3.7 7-3.7" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
             </template>
@@ -92,6 +101,8 @@ const { menuTree } = storeToRefs(navigationStore)
 
 function iconKind(key: string): string {
   if (key.includes('compute')) return 'compute'
+  if (key.includes('simulation-apps')) return 'apps'
+  if (key.includes('sdk')) return 'sdk'
   if (key.includes('workspace')) return 'workspace'
   if (key.includes('booking')) return 'bookings'
   if (key.includes('case')) return 'cases'

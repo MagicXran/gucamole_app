@@ -13,7 +13,7 @@ describe('ComputeHubView', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders unified workbench with live active sessions and filters across categories', async () => {
+  it('renders renamed 仿真资源 workbench, pins apps, and excludes simulation_app entries', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const sessionStore = useSessionStore()
@@ -94,23 +94,23 @@ describe('ComputeHubView', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="compute-kpi-strip"]').text()).toContain('3')
+    expect(wrapper.find('h1').text()).toBe('仿真资源')
     expect(wrapper.get('[data-testid="compute-active-sessions"]').text()).toContain('Fluent 2021 R1')
     expect(wrapper.get('[data-testid="compute-active-sessions"]').text()).toContain('1h 1m')
     expect(wrapper.text()).toContain('Fluent 2021 R1')
-    expect(wrapper.text()).toContain('连铸凝固仿真APP')
+    expect(wrapper.text()).not.toContain('连铸凝固仿真APP')
+    expect(wrapper.find('[data-testid="compute-kind-simulation_app"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="app-pin-2"]').trigger('click')
+    await wrapper.get('[data-testid="app-pin-1"]').trigger('click')
     expect(wrapper.find('[data-testid="compute-kind-pinned"]').exists()).toBe(true)
     await wrapper.get('[data-testid="compute-kind-pinned"]').trigger('click')
-    expect(wrapper.text()).toContain('连铸凝固仿真APP')
+    expect(wrapper.text()).toContain('Fluent 2021 R1')
     expect(wrapper.text()).not.toContain('MeshTool')
-    await wrapper.get('[data-testid="compute-kind-all"]').trigger('click')
-    expect(wrapper.text()).toContain('MeshTool')
 
-    await wrapper.get('[data-testid="compute-kind-simulation_app"]').trigger('click')
+    expect(wrapper.get('[data-testid="compute-kpi-strip"]').text()).toContain('2')
+    await wrapper.get('[data-testid="compute-kind-compute_tool"]').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('连铸凝固仿真APP')
-    expect(wrapper.text()).not.toContain('MeshTool')
+    expect(wrapper.get('.compute-hub__grid').text()).toContain('MeshTool')
+    expect(wrapper.get('.compute-hub__grid').text()).not.toContain('Fluent 2021 R1')
   })
 })

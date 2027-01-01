@@ -700,6 +700,8 @@ class SdkVersionResponse(BaseModel):
     package_id: int
     version: str
     release_notes: str = ""
+    change_tags: List[str] = Field(default_factory=list)
+    is_current_platform: bool = False
     released_at: Any = None
     assets: List[SdkAssetResponse] = Field(default_factory=list)
 

@@ -43,6 +43,16 @@ def _verify_download_token(token: str, asset_id: int):
         raise HTTPException(status_code=403, detail="无效的下载令牌")
 
 
+@router.get("/platform/timeline")
+def get_platform_timeline(_user: UserInfo = Depends(get_current_user)):
+    return service.list_platform_timeline(include_inactive=False)
+
+
+@router.get("/simulation-app/spec")
+def get_simulation_app_sdk_spec(_user: UserInfo = Depends(get_current_user)):
+    return service.get_app_sdk_spec()
+
+
 @router.get("", response_model=list[SdkPackageListItemResponse])
 def list_sdks(
     package_kind: Literal["cloud_platform", "simulation_app"] = Query(...),

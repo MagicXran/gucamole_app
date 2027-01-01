@@ -28,12 +28,16 @@ export const useNavigationStore = defineStore('navigation', () => {
       }
     }
 
-    if (path === '/sdk/cloud') {
-      return ['SDK中心', '云平台SDK']
+    if (path.startsWith('/apps')) {
+      return ['工作台', '仿真 App']
+    }
+
+    if (path === '/sdk/platform' || path === '/sdk/cloud') {
+      return ['仿真 SDK', '平台 SDK']
     }
 
     if (path === '/sdk/simulation-app') {
-      return ['SDK中心', '仿真AppSDK']
+      return ['仿真 SDK', '仿真 App SDK']
     }
 
     if (path === '/admin') {

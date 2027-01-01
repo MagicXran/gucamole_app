@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw
 import { getActivePinia } from 'pinia'
 
 import { adminRoutes } from '@/modules/admin/routes'
+import { appHubRoutes } from '@/modules/apps/routes'
 import LoginView from '@/modules/auth/views/LoginView.vue'
 import { computeRoutes } from '@/modules/compute/routes'
 import { caseRoutes } from '@/modules/cases/routes'
@@ -24,7 +25,7 @@ export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/',
     component: PortalShell,
-    children: [...computeRoutes, ...myRoutes, ...caseRoutes, ...sdkRoutes, ...adminRoutes],
+    children: [...computeRoutes, ...appHubRoutes, ...myRoutes, ...caseRoutes, ...sdkRoutes, ...adminRoutes],
   },
 ]
 

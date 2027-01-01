@@ -4,7 +4,6 @@ import AppDetailView from './views/AppDetailView.vue'
 import CommercialSoftwareView from './views/CommercialSoftwareView.vue'
 import ComputeHubView from './views/ComputeHubView.vue'
 import ComputeToolsView from './views/ComputeToolsView.vue'
-import SimulationAppView from './views/SimulationAppView.vue'
 
 export const computeRoutes: RouteRecordRaw[] = [
   {
@@ -17,7 +16,7 @@ export const computeRoutes: RouteRecordRaw[] = [
   },
   {
     path: '/compute/simulation',
-    component: SimulationAppView,
+    redirect: '/apps',
   },
   {
     path: '/compute/tools',

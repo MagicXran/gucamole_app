@@ -3,6 +3,7 @@ param(
     [string]$StateRoot = 'C:\ProgramData\NercarPortal',
     [string]$AppsRoot = 'C:\PortalUserApps',
     [string]$Alias = 'portal-userapp-runner',
+    [string]$SourcePath = '',
     [switch]$PlanOnly,
     [switch]$Remove
 )
@@ -10,7 +11,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$launcherSource = Join-Path $PSScriptRoot 'PortalUserAppLauncher.cs'
+$launcherSource = if ([string]::IsNullOrWhiteSpace($SourcePath)) {
+    Join-Path $PSScriptRoot 'PortalUserAppLauncher.cs'
+} else {
+    $SourcePath
+}
 $deployedSource = Join-Path $StateRoot 'PortalUserAppLauncher.cs'
 $launcherExe = Join-Path $StateRoot 'PortalUserAppLauncher.exe'
 $manifestPath = Join-Path $StateRoot 'portal-userapp-installation.json'
@@ -41,12 +46,18 @@ if ($Remove) {
 if (-not (Test-Path -LiteralPath $compilerPath -PathType Leaf)) {
     throw "csc.exe not found at $compilerPath"
 }
+if (-not (Test-Path -LiteralPath $launcherSource -PathType Leaf)) {
+    throw "PortalUserAppLauncher.cs not found at $launcherSource. Copy PortalUserAppLauncher.cs into the same directory as install-portal-userapp-launcher.ps1, or pass -SourcePath <path>."
+}
 
 New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StateRoot 'tmp') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StateRoot 'output') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StateRoot 'cancel') -Force | Out-Null
 New-Item -ItemType Directory -Path $AppsRoot -Force | Out-Null
 Copy-Item -LiteralPath $launcherSource -Destination $deployedSource -Force
 
-& $compilerPath /nologo /target:exe /optimize+ "/out:$launcherExe" $deployedSource
+& $compilerPath /nologo /target:winexe /optimize+ /codepage:65001 "/out:$launcherExe" $deployedSource
 if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
 }
@@ -60,8 +71,16 @@ if (-not (Test-Path -LiteralPath $remoteAppKey)) {
 Set-ItemProperty -LiteralPath $remoteAppKey -Name 'Name' -Type String -Value 'Portal UserApp Runner'
 Set-ItemProperty -LiteralPath $remoteAppKey -Name 'Path' -Type String -Value $launcherExe
 Set-ItemProperty -LiteralPath $remoteAppKey -Name 'VPath' -Type String -Value $launcherExe
+Set-ItemProperty -LiteralPath $remoteAppKey -Name 'RequiredCommandLine' -Type String -Value ''
 Set-ItemProperty -LiteralPath $remoteAppKey -Name 'CommandLineSetting' -Type DWord -Value 1
+Set-ItemProperty -LiteralPath $remoteAppKey -Name 'IconPath' -Type String -Value $launcherExe
+Set-ItemProperty -LiteralPath $remoteAppKey -Name 'IconIndex' -Type DWord -Value 0
 Set-ItemProperty -LiteralPath $remoteAppKey -Name 'ShowInTSWA' -Type DWord -Value 0
+
+& icacls $AppsRoot /grant '*S-1-5-32-545:(OI)(CI)(RX)' /Q | Out-Null
+& icacls (Join-Path $StateRoot 'tmp') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
+& icacls (Join-Path $StateRoot 'output') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
+& icacls (Join-Path $StateRoot 'cancel') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
 
 $manifest = [ordered]@{
     alias = $Alias

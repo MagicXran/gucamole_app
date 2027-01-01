@@ -263,6 +263,55 @@ class WorkerAgent:
                 archive.write(path, arcname=path.relative_to(scratch_dir).as_posix())
         return archive_path
 
+    @staticmethod
+    def sync_approved_win_app(
+        *,
+        app_code: str,
+        version: str,
+        entry_file: str,
+        expected_sha256: str,
+        payload_path: Path,
+        apps_root: Path = Path(r"C:\PortalUserApps"),
+    ) -> Path:
+        """将已过审 Windows 自研应用包校验 SHA-256 与 ZipSlip 后同步至本地只读目录。"""
+        from backend.package_inspector import (
+            compute_file_sha256,
+            inspect_pe_file,
+            inspect_zip_archive,
+            safe_extract_zip,
+            validate_app_code,
+            validate_semver,
+        )
+
+        clean_code = validate_app_code(app_code)
+        clean_ver = validate_semver(version)
+        actual_sha = compute_file_sha256(payload_path)
+        if expected_sha256 and actual_sha.lower() != expected_sha256.lower():
+            raise ValueError(f"SHA-256 校验失败: expected={expected_sha256}, actual={actual_sha}")
+
+        dest_dir = (Path(apps_root).resolve() / clean_code / f"v{clean_ver}").resolve()
+        if not str(dest_dir).startswith(str(Path(apps_root).resolve()) + os.sep):
+            raise ValueError("目标同步目录越界")
+        if dest_dir.exists():
+            return dest_dir
+
+        tmp_dir = dest_dir.parent / f".tmp-{clean_ver}"
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if payload_path.suffix.lower() == ".zip":
+                inspect_zip_archive(payload_path)
+                safe_extract_zip(payload_path, tmp_dir)
+            else:
+                inspect_pe_file(payload_path)
+                shutil.copy2(payload_path, tmp_dir / Path(entry_file).name)
+            tmp_dir.rename(dest_dir)
+        except Exception:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        return dest_dir
+
     def _sync_outputs_to_workspace(self, token: str, task: dict, scratch_dir: Path, payload: dict) -> dict:
         baseline_manifest = dict(task.get("_baseline_manifest") or {})
         changed_paths = self._changed_paths(scratch_dir, baseline_manifest)

@@ -279,6 +279,57 @@ class AdminDesktopStrategy(LaunchPolicyStrategy):
         )
 
 
+class UserAppRemoteAppStrategy(LaunchPolicyStrategy):
+    """自研 Windows .exe/.zip 通用受控宿主策略：固定走 ||portal-userapp-runner，遵循 P6/P7。"""
+
+    mode = "user_app_remoteapp"
+    display_name = "自研应用受控宿主"
+    requires_non_empty_remote_app = True
+    RUNNER_ALIAS = "||portal-userapp-runner"
+
+    @classmethod
+    def _validate_args(cls, raw_args: str) -> str:
+        text = str(raw_args or "").strip()
+        if not text:
+            raise VscodePolicyError("自研应用受控宿主模式必须传入 --app-code / --version / --entry 参数")
+        for ch in "\r\n&|<>^%`;":
+            if ch in text:
+                raise VscodePolicyError("自研应用启动参数包含不允许的控制或 Shell 元字符")
+        return text
+
+    def validate_config(
+        self,
+        app: dict[str, Any],
+        *,
+        vscode_profile_validator: Callable[[int], Any] | None = None,
+    ) -> None:
+        remote_app = str(app.get("remote_app") or "").strip()
+        if remote_app != self.RUNNER_ALIAS:
+            raise VscodePolicyError(f"自研应用受控宿主模式必须绑定固定别名 {self.RUNNER_ALIAS}")
+        if app.get("vscode_control_profile_id") is not None:
+            raise VscodePolicyError("自研应用受控宿主模式不能绑定 VSCode 控制策略")
+        self._validate_args(str(app.get("remote_app_args") or ""))
+
+    def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
+        remote_app = str(app.get("remote_app") or "").strip()
+        if remote_app != self.RUNNER_ALIAS:
+            raise VscodePolicyError(f"自研应用受控宿主缺少固定别名 {self.RUNNER_ALIAS}，已阻止回退")
+        args = self._validate_args(str(app.get("remote_app_args") or ""))
+        args = args.replace("{user_id}", str(int(ctx.user_id))).replace("{drive_name}", str(ctx.drive_name))
+        return ResolvedLaunchParams(
+            remote_app=remote_app,
+            remote_app_dir="",
+            remote_app_args=args,
+            disable_copy=bool(app.get("disable_copy", 0)),
+            disable_paste=bool(app.get("disable_paste", 0)),
+            disable_download=True,
+            disable_upload=True,
+            enable_audio=bool(app.get("enable_audio", 1)),
+            enable_audio_input=False,
+            enable_printing=False,
+        )
+
+
 class LaunchPolicyRegistry:
     """连接策略注册表：支持动态注册扩展策略。"""
 
@@ -316,6 +367,7 @@ def build_default_launch_policy_registry() -> LaunchPolicyRegistry:
     registry = LaunchPolicyRegistry()
     registry.register(RestrictedRemoteAppStrategy())
     registry.register(ControlledLauncherStrategy())
+    registry.register(UserAppRemoteAppStrategy())
     registry.register(RestrictedVscodeStrategy())
     registry.register(AdminDesktopStrategy())
     return registry

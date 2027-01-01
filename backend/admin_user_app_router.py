@@ -64,6 +64,12 @@ def approve_user_app(
         )
     except DomainError as exc:
         raise exc.to_http_exception() from exc
+    if req.publish_immediately and result["app"].get("integration_tier") == "tier2_sdk":
+        from backend.app_sdk_gateway_router import gateway_service
+
+        issued_creds = gateway_service.ensure_credentials(app_id)
+        if issued_creds is not None:
+            result["sdk_credentials"] = issued_creds
     log_action(
         admin.user_id,
         admin.username,

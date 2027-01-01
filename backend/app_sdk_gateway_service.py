@@ -64,6 +64,21 @@ class AppSdkGatewayService:
         )
         return {"client_id": client_id, "client_secret": raw_secret}
 
+    def ensure_credentials(self, app_id: int) -> dict[str, str] | None:
+        """若应用尚无活跃 SDK 凭证则幂等签发一套；已存在时返回 None，避免覆盖线上密钥。"""
+        existing = self._db.execute_query(
+            """
+            SELECT client_id FROM app_sdk_credential
+            WHERE app_id = %(app_id)s AND status = 'active'
+            LIMIT 1
+            """,
+            {"app_id": app_id},
+            fetch_one=True,
+        )
+        if existing:
+            return None
+        return self.issue_credentials(app_id)
+
     def issue_launch_context(
         self,
         *,

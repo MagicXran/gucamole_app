@@ -72,10 +72,16 @@ def _run_pool_and_worker_maintenance() -> None:
 
 
 def _run_upload_cleanup() -> None:
-    """周期性清理过期断点上传临时文件。"""
+    """周期性清理过期断点上传临时文件及待排空旧版自研 App 包。"""
     from backend.file_router import cleanup_stale_uploads
 
     cleanup_stale_uploads()
+    try:
+        from backend.user_app_router import user_app_service
+
+        user_app_service.purge_superseded_packages()
+    except Exception:
+        logger.exception("清理已替换旧版仿真 App 包异常")
 
 
 def build_background_job_scheduler(cleanup_interval_seconds: int) -> BackgroundJobScheduler:
@@ -228,6 +234,7 @@ def create_app() -> FastAPI:
     from backend.admin_app_policy_router import router as admin_app_policy_router
     from backend.admin_pool_router import router as admin_pool_router
     from backend.admin_sdk_router import router as admin_sdk_router
+    from backend.admin_user_app_router import router as admin_user_app_router
     from backend.admin_worker_router import router as admin_worker_router
     from backend.app_attachment_router import router as app_attachment_router
     from backend.booking_router import router as booking_router
@@ -239,6 +246,7 @@ def create_app() -> FastAPI:
     from backend.dataset_router import router as dataset_router
     from backend.file_router import router as file_router
     from backend.task_router import router as task_router
+    from backend.user_app_router import router as user_app_router
     from backend.worker_router import router as worker_router
 
     app = FastAPI(
@@ -283,12 +291,14 @@ def create_app() -> FastAPI:
     app.include_router(admin_app_policy_router)
     app.include_router(admin_pool_router)
     app.include_router(admin_sdk_router)
+    app.include_router(admin_user_app_router)
     app.include_router(admin_worker_router)
     app.include_router(monitor_router)
     app.include_router(admin_monitor_router)
     app.include_router(dataset_router)
     app.include_router(file_router)
     app.include_router(task_router)
+    app.include_router(user_app_router)
     app.include_router(worker_router)
 
     _mount_portal_frontend(app)

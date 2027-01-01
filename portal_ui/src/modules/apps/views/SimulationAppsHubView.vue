@@ -3,29 +3,483 @@
     <header class="apps-hub__header">
       <div>
         <h1>仿真 App</h1>
-        <p>浏览、上传并运行工程师自研与第三方接入的仿真应用及计算工具。</p>
+        <p>浏览、自主上传并运行纯前端 H5、第三方独立 B/S、Windows 可执行程序与 Linux 容器化仿真应用。</p>
+      </div>
+      <div class="apps-hub__search" v-if="activeTab === 'plaza'">
+        <input
+          v-model="keyword"
+          type="search"
+          placeholder="搜索应用名称或简介..."
+          aria-label="搜索仿真 App"
+        >
       </div>
     </header>
-    <p class="apps-hub__empty">应用广场与三卡片上传模块正在加载。</p>
+
+    <UiSegmentedTabs
+      v-model="activeTab"
+      :items="tabs"
+      aria-label="仿真 App 分页"
+      test-id-prefix="apps-hub-tab"
+    />
+
+    <div v-if="activeTab === 'plaza'" class="apps-hub__body">
+      <div class="filter-row">
+        <button
+          v-for="cat in plazaCategories"
+          :key="cat.value"
+          type="button"
+          class="filter-chip"
+          :class="{ 'filter-chip--active': plazaCategory === cat.value }"
+          @click="plazaCategory = cat.value"
+        >
+          {{ cat.label }}
+        </button>
+      </div>
+
+      <div v-if="plazaLoading" class="apps-hub__state">应用广场加载中...</div>
+      <div v-else-if="plazaApps.length === 0" class="apps-hub__state">
+        暂无已上架的自研或第三方应用，可切换至「我的应用与上传」发布首个应用。
+      </div>
+      <div v-else class="apps-grid">
+        <article v-for="item in plazaApps" :key="item.id" class="sim-app-card" :data-testid="`plaza-app-${item.id}`">
+          <header class="sim-app-card__head">
+            <div>
+              <h2>{{ item.name }}</h2>
+              <p>{{ runtimeLabel(item.runtime_kind) }} · v{{ item.published_version || '1.0.0' }}</p>
+            </div>
+            <UiStatusBadge
+              :label="item.integration_tier === 'tier2_sdk' ? 'L2 SDK' : 'L1 打开'"
+              :tone="item.integration_tier === 'tier2_sdk' ? 'info' : 'neutral'"
+            />
+          </header>
+          <p class="sim-app-card__summary">{{ item.summary || '暂无简介' }}</p>
+          <footer class="sim-app-card__foot">
+            <span class="sim-app-card__owner">{{ item.owner_display_name || item.owner_username || '平台' }}</span>
+            <button type="button" class="ui-btn ui-btn--primary" @click="openApp(item)">打开应用</button>
+          </footer>
+        </article>
+      </div>
+    </div>
+
+    <div v-else class="apps-hub__body">
+      <AppUploadCategoryCards @select="openUploadModal" />
+
+      <section class="my-apps-section">
+        <header class="my-apps-section__head">
+          <h2>我的应用与版本状态</h2>
+          <button type="button" class="ui-btn" @click="loadMyApps">刷新</button>
+        </header>
+
+        <div v-if="myLoading" class="apps-hub__state">加载中...</div>
+        <table v-else class="my-apps-table">
+          <thead>
+            <tr>
+              <th>名称 / 编码</th>
+              <th>分类 / 形态</th>
+              <th>线上版本</th>
+              <th>状态 / 修订</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="myApps.length === 0">
+              <td colspan="5">暂未上传任何应用，请点击上方三类卡片发起上传。</td>
+            </tr>
+            <tr v-for="item in myApps" :key="item.id">
+              <td>
+                <strong>{{ item.name }}</strong>
+                <small class="mono">{{ item.app_code }}</small>
+              </td>
+              <td>{{ categoryLabel(item.business_category) }} · {{ runtimeLabel(item.runtime_kind) }}</td>
+              <td class="ui-tabular">{{ item.published_version ? `v${item.published_version}` : '-' }}</td>
+              <td>
+                <UiStatusBadge :label="statusLabel(item)" :tone="statusTone(item)" />
+                <small v-if="item.editing_reject_reason" class="reject-tip">驳回：{{ item.editing_reject_reason }}</small>
+                <small v-if="item.unpublished_by === 'admin'" class="reject-tip">管理员强制下架：{{ item.unpublished_reason }}</small>
+              </td>
+              <td class="action-cell">
+                <button
+                  v-if="item.editing_review_status === 'draft' || item.editing_review_status === 'rejected'"
+                  type="button"
+                  class="ui-btn ui-btn--primary"
+                  @click="runAction(() => submitUserAppReview(item.id), '已提交审核')"
+                >
+                  提交审核
+                </button>
+                <button
+                  v-if="item.editing_review_status === 'pending_review'"
+                  type="button"
+                  class="ui-btn"
+                  @click="runAction(() => withdrawUserAppReview(item.id), '已撤回审核')"
+                >
+                  撤回
+                </button>
+                <button
+                  v-if="item.review_status === 'published'"
+                  type="button"
+                  class="ui-btn"
+                  @click="runAction(() => authorUnpublishApp(item.id), '已下架')"
+                >
+                  下架
+                </button>
+                <button
+                  v-if="item.review_status === 'unpublished' && item.unpublished_by === 'author'"
+                  type="button"
+                  class="ui-btn ui-btn--primary"
+                  @click="runAction(() => authorRepublishApp(item.id), '已重新上架')"
+                >
+                  重新上架
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <AppUploadFormModal
+      :open="modalOpen"
+      :category="modalCategory"
+      @close="modalOpen = false"
+      @saved="handleSaved"
+    />
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+
+import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.vue'
+import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import { pushToast } from '@/composables/useToast'
+import AppUploadCategoryCards from '@/modules/apps/components/AppUploadCategoryCards.vue'
+import AppUploadFormModal from '@/modules/apps/components/AppUploadFormModal.vue'
+import {
+  authorRepublishApp,
+  authorUnpublishApp,
+  listMyApps,
+  listPlazaApps,
+  submitUserAppReview,
+  withdrawUserAppReview,
+} from '@/modules/apps/services/api/userApps'
+import type { BusinessCategory, UserAppRecord } from '@/modules/apps/types'
+
+const router = useRouter()
+const activeTab = ref('plaza')
+const keyword = ref('')
+const plazaCategory = ref('')
+const plazaLoading = ref(false)
+const myLoading = ref(false)
+const plazaApps = ref<UserAppRecord[]>([])
+const myApps = ref<UserAppRecord[]>([])
+
+const modalOpen = ref(false)
+const modalCategory = ref<BusinessCategory>('simulation_app')
+
+const tabs = computed<TabItem[]>(() => [
+  { value: 'plaza', label: '应用广场', count: plazaApps.value.length },
+  { value: 'manage', label: '我的应用与上传', count: myApps.value.length },
+])
+
+const plazaCategories = [
+  { value: '', label: '全部' },
+  { value: 'simulation_app', label: '仿真 App' },
+  { value: 'compute_tool', label: '仿真计算工具' },
+]
+
+function categoryLabel(cat: string) {
+  if (cat === 'simulation_resource') return '仿真资源'
+  if (cat === 'compute_tool') return '计算工具'
+  return '仿真 App'
+}
+
+function runtimeLabel(kind: string) {
+  const map: Record<string, string> = {
+    static_h5: '纯前端 H5',
+    external_web: '独立 B/S',
+    win_exe: 'Windows EXE',
+    linux_bin: 'Linux 程序',
+    remote_instance: '远程节点实例',
+  }
+  return map[kind] || kind
+}
+
+function statusLabel(item: UserAppRecord) {
+  if (item.editing_review_status === 'pending_review') return '修订待审核'
+  const map: Record<string, string> = {
+    draft: '草稿',
+    pending_review: '待审核',
+    rejected: '已驳回',
+    approved: '待上架',
+    published: '已上架',
+    unpublished: '已下架',
+    archived: '已归档',
+  }
+  return map[item.review_status] || item.review_status
+}
+
+function statusTone(item: UserAppRecord): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
+  if (item.editing_review_status === 'pending_review' || item.review_status === 'pending_review') return 'warning'
+  if (item.review_status === 'published') return 'success'
+  if (item.review_status === 'rejected' || item.unpublished_by === 'admin') return 'danger'
+  return 'neutral'
+}
+
+async function loadPlaza() {
+  plazaLoading.value = true
+  try {
+    const res = await listPlazaApps({
+      business_category: plazaCategory.value || undefined,
+      keyword: keyword.value.trim() || undefined,
+    })
+    plazaApps.value = res.data.items || []
+  } catch {
+    plazaApps.value = []
+  } finally {
+    plazaLoading.value = false
+  }
+}
+
+async function loadMyApps() {
+  myLoading.value = true
+  try {
+    const res = await listMyApps()
+    myApps.value = res.data.items || []
+  } catch {
+    myApps.value = []
+  } finally {
+    myLoading.value = false
+  }
+}
+
+function openUploadModal(category: BusinessCategory) {
+  modalCategory.value = category
+  modalOpen.value = true
+}
+
+function openApp(item: UserAppRecord) {
+  if (item.runtime_kind === 'static_h5' || item.runtime_kind === 'external_web') {
+    void router.push(`/apps/${item.id}/run`)
+    return
+  }
+  pushToast({
+    title: `正在准备 ${item.name}`,
+    detail: '桌面/容器类自研应用经 Guacamole 通道启动（见 PR-5 / PR-6）。',
+    tone: 'info',
+  })
+}
+
+async function runAction(action: () => Promise<unknown>, okMsg: string) {
+  try {
+    await action()
+    pushToast({ title: okMsg, tone: 'success' })
+    await Promise.all([loadMyApps(), loadPlaza()])
+  } catch (error) {
+    pushToast({
+      title: '操作失败',
+      detail: error instanceof Error ? error.message : '请稍后重试',
+      tone: 'danger',
+    })
+  }
+}
+
+async function handleSaved({ autoPublished }: { autoPublished?: boolean }) {
+  pushToast({
+    title: autoPublished ? '已按免审策略直接上架' : '保存成功',
+    tone: 'success',
+  })
+  await Promise.all([loadMyApps(), loadPlaza()])
+}
+
+watch([plazaCategory, keyword], () => {
+  void loadPlaza()
+})
+
+onMounted(() => {
+  void Promise.all([loadPlaza(), loadMyApps()])
+})
+</script>
 
 <style scoped>
 .apps-hub {
   display: grid;
-  gap: 14px;
+  gap: 18px;
   padding: 22px 24px;
+}
+
+.apps-hub__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
 }
 
 .apps-hub__header h1 {
   margin: 0;
   font-size: 24px;
+  font-weight: 700;
 }
 
-.apps-hub__header p,
-.apps-hub__empty {
+.apps-hub__header p {
   margin: 6px 0 0;
-  color: var(--portal-muted);
   font-size: 13.5px;
+  color: var(--portal-muted);
+}
+
+.apps-hub__search input {
+  min-width: 240px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--portal-border-strong);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface);
+  color: var(--portal-ink);
+}
+
+.apps-hub__body {
+  display: grid;
+  gap: 18px;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--portal-border);
+  border-radius: 999px;
+  background: var(--portal-surface);
+  color: var(--portal-body);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.filter-chip--active {
+  border-color: var(--portal-primary-border);
+  background: var(--portal-primary-soft);
+  color: var(--portal-primary);
+  font-weight: 600;
+}
+
+.apps-hub__state {
+  padding: 28px;
+  border: 1px dashed var(--portal-border-strong);
+  border-radius: var(--portal-radius-md);
+  color: var(--portal-muted);
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.sim-app-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--portal-border);
+  border-top: 3px solid #0e7490;
+  border-radius: var(--portal-radius-lg);
+  background: var(--portal-surface);
+}
+
+.sim-app-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sim-app-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.sim-app-card__head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--portal-muted);
+}
+
+.sim-app-card__summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--portal-body);
+}
+
+.sim-app-card__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sim-app-card__owner {
+  font-size: 12px;
+  color: var(--portal-muted);
+}
+
+.my-apps-section {
+  display: grid;
+  gap: 10px;
+}
+
+.my-apps-section__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.my-apps-section__head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.my-apps-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.my-apps-table th,
+.my-apps-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--portal-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.my-apps-table th {
+  background: var(--portal-surface-subtle);
+  color: var(--portal-muted);
+}
+
+.mono {
+  display: block;
+  margin-top: 2px;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--portal-muted);
+}
+
+.reject-tip {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--portal-danger);
+}
+
+.action-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 </style>

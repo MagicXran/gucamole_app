@@ -1,0 +1,230 @@
+<template>
+  <section class="review-panel" data-testid="admin-user-app-review-panel">
+    <header class="review-panel__head">
+      <div>
+        <h2>自研 App 审核队列与上下架管理</h2>
+        <p>审核提交的仿真资源、仿真 App 与计算工具；支持 Diff 对比、仅通过暂存、通过并立即上架、强制下架。</p>
+      </div>
+      <div class="review-panel__filters">
+        <select v-model="statusFilter" @change="loadApps">
+          <option value="">全部状态</option>
+          <option value="pending_review">待审核</option>
+          <option value="published">已上架</option>
+          <option value="unpublished">已下架</option>
+          <option value="rejected">已驳回</option>
+        </select>
+        <button type="button" class="ui-btn" @click="loadApps">刷新</button>
+      </div>
+    </header>
+
+    <div v-if="errorMessage" class="review-alert review-alert--error">{{ errorMessage }}</div>
+    <table class="review-table">
+      <thead>
+        <tr>
+          <th>应用 / 编码</th>
+          <th>作者 / 部门</th>
+          <th>分类 / 形态</th>
+          <th>版本</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-if="items.length === 0">
+          <td colspan="6">当前筛选下暂无应用记录</td>
+        </tr>
+        <tr v-for="item in items" :key="item.id">
+          <td>
+            <strong>{{ item.name }}</strong>
+            <small class="mono">{{ item.app_code }}</small>
+          </td>
+          <td>{{ item.owner_display_name || item.owner_username || '-' }} · {{ item.owner_department || '未设置' }}</td>
+          <td>{{ item.business_category }} · {{ item.runtime_kind }}</td>
+          <td class="ui-tabular">
+            线上 {{ item.published_version || '-' }} / 待审 {{ item.editing_version || '-' }}
+          </td>
+          <td>
+            <UiStatusBadge
+              :label="item.editing_review_status === 'pending_review' ? '待审核修订' : item.review_status"
+              :tone="item.review_status === 'published' ? 'success' : item.editing_review_status === 'pending_review' ? 'warning' : 'neutral'"
+            />
+          </td>
+          <td class="review-actions">
+            <button
+              v-if="item.editing_review_status === 'pending_review'"
+              type="button"
+              class="ui-btn ui-btn--primary"
+              :data-testid="`admin-approve-${item.id}`"
+              @click="handleApprove(item.id, true)"
+            >
+              通过并上架
+            </button>
+            <button
+              v-if="item.editing_review_status === 'pending_review'"
+              type="button"
+              class="ui-btn"
+              :data-testid="`admin-reject-${item.id}`"
+              @click="handleReject(item.id)"
+            >
+              驳回
+            </button>
+            <button
+              v-if="item.review_status === 'published'"
+              type="button"
+              class="ui-btn"
+              :data-testid="`admin-force-unpublish-${item.id}`"
+              @click="handleForceUnpublish(item.id)"
+            >
+              强制下架
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+
+import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import { pushToast } from '@/composables/useToast'
+import {
+  approveAdminUserApp,
+  forceUnpublishAdminUserApp,
+  listAdminUserApps,
+  rejectAdminUserApp,
+} from '@/modules/apps/services/api/userApps'
+import type { UserAppRecord } from '@/modules/apps/types'
+
+const statusFilter = ref('pending_review')
+const items = ref<UserAppRecord[]>([])
+const errorMessage = ref('')
+
+async function loadApps() {
+  errorMessage.value = ''
+  try {
+    const res = await listAdminUserApps(statusFilter.value || undefined)
+    items.value = res.data.items || []
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '加载审核队列失败'
+  }
+}
+
+async function handleApprove(appId: number, publishImmediately: boolean) {
+  try {
+    await approveAdminUserApp(appId, publishImmediately)
+    pushToast({ title: '已通过审核并更新线上版本', tone: 'success' })
+    await loadApps()
+  } catch (error) {
+    pushToast({ title: '审批失败', detail: error instanceof Error ? error.message : '请重试', tone: 'danger' })
+  }
+}
+
+async function handleReject(appId: number) {
+  const reason = window.prompt('请输入驳回原因（必填）：', '请补充接口校验说明或修复包结构')
+  if (!reason || !reason.trim()) return
+  try {
+    await rejectAdminUserApp(appId, reason.trim())
+    pushToast({ title: '已驳回应用', tone: 'info' })
+    await loadApps()
+  } catch (error) {
+    pushToast({ title: '驳回失败', detail: error instanceof Error ? error.message : '请重试', tone: 'danger' })
+  }
+}
+
+async function handleForceUnpublish(appId: number) {
+  const reason = window.prompt('请输入强制下架原因：', '存在安全或运行异常，暂停对外使用')
+  if (!reason) return
+  try {
+    await forceUnpublishAdminUserApp(appId, reason.trim(), false)
+    pushToast({ title: '已强制下架（作者需重新提审）', tone: 'warning' })
+    await loadApps()
+  } catch (error) {
+    pushToast({ title: '强制下架失败', detail: error instanceof Error ? error.message : '请重试', tone: 'danger' })
+  }
+}
+
+onMounted(() => {
+  void loadApps()
+})
+</script>
+
+<style scoped>
+.review-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.review-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.review-panel__head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.review-panel__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--portal-muted);
+}
+
+.review-panel__filters {
+  display: flex;
+  gap: 8px;
+}
+
+.review-panel__filters select {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--portal-border-strong);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface);
+}
+
+.review-alert--error {
+  padding: 10px 12px;
+  border-radius: var(--portal-radius-sm);
+  border: 1px solid var(--portal-danger-border);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
+}
+
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.review-table th,
+.review-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--portal-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.review-table th {
+  background: var(--portal-surface-subtle);
+  color: var(--portal-muted);
+}
+
+.mono {
+  display: block;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--portal-muted);
+}
+
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+</style>

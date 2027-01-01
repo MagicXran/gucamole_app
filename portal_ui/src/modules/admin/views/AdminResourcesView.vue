@@ -17,6 +17,7 @@
     <div class="admin-hub__body">
       <AdminPoolsView v-if="activeTab === 'pools'" />
       <AdminAppsView v-else-if="activeTab === 'apps'" />
+      <AdminUserAppReviewPanel v-else-if="activeTab === 'app-review'" />
       <AdminUserAppPolicyCard v-else-if="activeTab === 'app-policies'" />
       <AdminPlatformTimelinePanel v-else />
     </div>
@@ -31,6 +32,9 @@ import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.v
 import AdminAppsView from '@/modules/admin/views/AdminAppsView.vue'
 import AdminPoolsView from '@/modules/admin/views/AdminPoolsView.vue'
 
+const AdminUserAppReviewPanel = defineAsyncComponent(
+  () => import('@/modules/admin/components/AdminUserAppReviewPanel.vue'),
+)
 const AdminUserAppPolicyCard = defineAsyncComponent(
   () => import('@/modules/admin/components/AdminUserAppPolicyCard.vue'),
 )
@@ -44,12 +48,14 @@ const router = useRouter()
 const tabs: TabItem[] = [
   { value: 'pools', label: '容量池与保活策略' },
   { value: 'apps', label: '运行实例管理' },
+  { value: 'app-review', label: '自研 App 审核' },
   { value: 'app-policies', label: '自研 App 管控策略' },
   { value: 'platform-sdk', label: '平台版本与 SDK 发布' },
 ]
 
 function resolveTab(): string {
   if (route.query.tab === 'apps') return 'apps'
+  if (route.query.tab === 'app-review') return 'app-review'
   if (route.query.tab === 'app-policies') return 'app-policies'
   if (route.query.tab === 'platform-sdk') return 'platform-sdk'
   return 'pools'

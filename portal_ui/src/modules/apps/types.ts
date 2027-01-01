@@ -1,0 +1,77 @@
+export type BusinessCategory = 'simulation_resource' | 'simulation_app' | 'compute_tool'
+export type RuntimeKind = 'static_h5' | 'external_web' | 'win_exe' | 'linux_bin' | 'remote_instance'
+export type IntegrationTier = 'tier1_launch' | 'tier2_sdk'
+export type AppVisibility = 'private' | 'department' | 'public'
+
+export type UploadInspectResult = {
+  staged_upload_token: string
+  sha256: string
+  size_bytes: number
+  original_filename: string
+  runtime_kind: RuntimeKind
+  html_candidates: string[]
+  exe_candidates: string[]
+  exec_candidates: string[]
+  suggested_entry: string
+  binary_info?: {
+    format: string
+    arch?: string
+    bits?: number
+    machine?: string
+    elf_type?: string
+  } | null
+  needed_libraries: string[]
+}
+
+export type UserAppRecord = {
+  id: number
+  app_key: string
+  app_code: string
+  name: string
+  business_category: BusinessCategory
+  runtime_kind: RuntimeKind
+  integration_tier: IntegrationTier
+  visibility: AppVisibility
+  icon: string
+  summary: string
+  review_status: string
+  published_version_id?: number | null
+  editing_version_id?: number | null
+  published_version?: string | null
+  editing_version?: string | null
+  editing_review_status?: string | null
+  editing_reject_reason?: string | null
+  published_entry_file?: string | null
+  published_entry_url?: string | null
+  unpublished_by?: string | null
+  unpublished_reason?: string | null
+  owner_user_id?: number | null
+  owner_username?: string | null
+  owner_display_name?: string | null
+  owner_department?: string | null
+  updated_at?: string | null
+}
+
+export type UserAppDraftPayload = {
+  business_category: BusinessCategory
+  runtime_kind: RuntimeKind
+  integration_tier: IntegrationTier
+  name: string
+  app_code: string
+  version: string
+  visibility: AppVisibility
+  icon: string
+  summary: string
+  manual_md: string
+  entry_file: string
+  entry_url: string
+  staged_upload_token?: string | null
+  form_config: Record<string, unknown>
+}
+
+export type AppVersionDiffResponse = {
+  app_id: number
+  published_version: Record<string, unknown> | null
+  editing_version: Record<string, unknown> | null
+  changes: Array<{ field: string; before: unknown; after: unknown }>
+}

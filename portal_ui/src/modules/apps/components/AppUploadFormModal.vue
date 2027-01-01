@@ -1,0 +1,639 @@
+<template>
+  <UiDialog
+    :open="open"
+    :title="dialogTitle"
+    subtitle="无需手写 manifest.json；上传安装包后平台会自动识别入口文件并生成底层运行描述。"
+    size="lg"
+    test-id="app-upload-form-modal"
+    @close="emit('close')"
+  >
+    <form class="upload-form" @submit.prevent="submitForm">
+      <div v-if="errorMessage" class="upload-form__alert upload-form__alert--error" role="alert" data-testid="upload-form-error">
+        {{ errorMessage }}
+      </div>
+
+      <fieldset class="form-section">
+        <legend>基础信息</legend>
+        <div class="form-grid">
+          <label class="field">
+            <span>App 名称 *</span>
+            <input
+              v-model.trim="form.name"
+              type="text"
+              required
+              minlength="2"
+              maxlength="64"
+              placeholder="例如：板坯冷却温度计算器"
+              data-testid="upload-name-input"
+              @blur="handleNameBlur"
+            >
+            <small v-if="duplicateWarning" class="field__warn" data-testid="upload-dup-warning">{{ duplicateWarning }}</small>
+          </label>
+
+          <label class="field">
+            <span>版本号（语义化）*</span>
+            <input
+              v-model.trim="form.version"
+              type="text"
+              required
+              placeholder="1.0.0"
+              data-testid="upload-version-input"
+            >
+          </label>
+
+          <label class="field">
+            <span>运行形态 *</span>
+            <select v-model="form.runtime_kind" data-testid="upload-runtime-select">
+              <option v-for="opt in runtimeOptions" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>接口接入层级 *</span>
+            <select v-model="form.integration_tier" data-testid="upload-tier-select">
+              <option value="tier1_launch">L1 轻量打开（零代码改造直开/跳转）</option>
+              <option value="tier2_sdk">L2 SDK 深度嵌入（任务进度、日志、取消与归档）</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>可见范围</span>
+            <select v-model="form.visibility" data-testid="upload-visibility-select">
+              <option value="public">全平台公开</option>
+              <option value="department">本部门共享</option>
+              <option value="private">仅自己私用</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>内置图标</span>
+            <select v-model="form.icon">
+              <option value="desktop">通用仿真</option>
+              <option value="calculate">计算公式</option>
+              <option value="layers">网格与多物理场</option>
+              <option value="globe">Web 应用</option>
+              <option value="terminal">命令行求解器</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>一句话简介 *</span>
+          <input
+            v-model.trim="form.summary"
+            type="text"
+            required
+            maxlength="200"
+            placeholder="说明输入、计算功能与典型用途"
+            data-testid="upload-summary-input"
+          >
+        </label>
+      </fieldset>
+
+      <fieldset class="form-section">
+        <legend>运行参数与上传包（自动探测入口）</legend>
+
+        <template v-if="needsPackageUpload">
+          <div class="upload-box">
+            <label class="upload-box__picker">
+              <span>{{ uploadHint }}</span>
+              <input
+                type="file"
+                :accept="acceptedExtensions"
+                data-testid="upload-file-input"
+                @change="handleFileChange"
+              >
+            </label>
+            <p v-if="uploading" class="upload-box__meta">正在校验文件头并扫描入口文件...</p>
+            <p v-else-if="inspectResult" class="upload-box__meta upload-box__meta--ok" data-testid="upload-inspect-summary">
+              已校验：{{ inspectResult.original_filename }} · SHA-256 {{ inspectResult.sha256.slice(0, 12) }}...
+              <template v-if="inspectResult.binary_info?.arch"> · {{ inspectResult.binary_info.arch }}</template>
+            </p>
+          </div>
+
+          <label class="field">
+            <span>入口文件（自动探测下拉选择）*</span>
+            <select
+              v-if="entryCandidates.length > 0"
+              v-model="form.entry_file"
+              data-testid="upload-entry-select"
+            >
+              <option v-for="cand in entryCandidates" :key="cand" :value="cand">{{ cand }}</option>
+            </select>
+            <input
+              v-else
+              v-model.trim="form.entry_file"
+              type="text"
+              :placeholder="defaultEntryPlaceholder"
+              data-testid="upload-entry-input"
+            >
+          </label>
+        </template>
+
+        <template v-if="form.runtime_kind === 'static_h5'">
+          <label class="field">
+            <span>打开方式</span>
+            <select v-model="openMode">
+              <option value="embedded">门户跨源沙箱内嵌打开</option>
+              <option value="new_tab">独立新标签页全屏打开</option>
+            </select>
+          </label>
+        </template>
+
+        <template v-if="form.runtime_kind === 'external_web'">
+          <div class="form-grid">
+            <label class="field">
+              <span>第三方系统入口 URL *</span>
+              <input
+                v-model.trim="form.entry_url"
+                type="url"
+                required
+                placeholder="https://sim.example.internal/app"
+                data-testid="upload-entry-url-input"
+              >
+            </label>
+            <label class="field">
+              <span>打开方式</span>
+              <select v-model="openMode">
+                <option value="new_tab">新标签页跳转</option>
+                <option value="embedded">门户工作区内嵌 iframe</option>
+              </select>
+            </label>
+          </div>
+          <div v-if="form.integration_tier === 'tier2_sdk'" class="form-grid">
+            <label class="field">
+              <span>L2 任务对接方向</span>
+              <select v-model="callbackMode">
+                <option value="push_sdk">第三方主动回调 /api/app-sdk/v1</option>
+                <option value="webhook">门户按 Webhook 主动调度</option>
+              </select>
+            </label>
+            <label v-if="callbackMode === 'webhook'" class="field">
+              <span>取消任务 Webhook URL</span>
+              <input v-model.trim="cancelWebhookUrl" type="url" placeholder="https://sim.example.internal/api/cancel">
+            </label>
+          </div>
+        </template>
+
+        <template v-if="form.runtime_kind === 'win_exe'">
+          <div class="form-grid">
+            <label class="field">
+              <span>安全启动参数（选填，支持 {workspace_dir} / {output_dir}）</span>
+              <input v-model.trim="safeArgsTemplate" type="text" placeholder="--work {workspace_dir}">
+            </label>
+            <label class="field">
+              <span>单机最大并发数</span>
+              <input v-model.number="maxConcurrent" type="number" min="1" max="64">
+            </label>
+          </div>
+          <label v-if="form.integration_tier === 'tier2_sdk'" class="field">
+            <span>L2 通信模式</span>
+            <select v-model="sidecarMode">
+              <option value="output_dir_auto">零代码：环境变量 + 输出目录自动归档</option>
+              <option value="local_http_sdk">本地 HTTP SDK 主动上报进度与日志</option>
+            </select>
+          </label>
+        </template>
+
+        <template v-if="form.runtime_kind === 'linux_bin'">
+          <div class="form-grid">
+            <label class="field">
+              <span>界面运行模式</span>
+              <select v-model="linuxUiMode">
+                <option value="gui_vnc">图形界面（Web VNC）</option>
+                <option value="tui_ssh">交互终端（Web SSH）</option>
+                <option value="headless_batch">无界面命令行批处理</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>CPU 核心 / 内存 (MB)</span>
+              <div class="inline-pair">
+                <input v-model.number="linuxCpuCores" type="number" min="1" max="8">
+                <input v-model.number="linuxMemoryMb" type="number" min="512" max="16384" step="512">
+              </div>
+            </label>
+          </div>
+        </template>
+
+        <template v-if="form.runtime_kind === 'remote_instance'">
+          <div class="form-grid">
+            <label class="field">
+              <span>目标主机地址 *</span>
+              <input v-model.trim="remoteHostname" type="text" required placeholder="10.0.9.50">
+            </label>
+            <label class="field">
+              <span>协议 / 端口</span>
+              <div class="inline-pair">
+                <select v-model="remoteProtocol">
+                  <option value="rdp">RDP</option>
+                  <option value="vnc">VNC</option>
+                  <option value="ssh">SSH</option>
+                </select>
+                <input v-model.number="remotePort" type="number" min="1" max="65535">
+              </div>
+            </label>
+          </div>
+        </template>
+
+        <label class="field">
+          <span>使用说明（选填 Markdown）</span>
+          <textarea v-model="form.manual_md" rows="3" placeholder="填写输入数据格式、参数说明与结果解释..." />
+        </label>
+      </fieldset>
+    </form>
+
+    <template #footer>
+      <button type="button" class="ui-btn" @click="emit('close')">取消</button>
+      <button
+        type="button"
+        class="ui-btn"
+        :disabled="submitting || uploading"
+        data-testid="upload-save-draft"
+        @click="save(false)"
+      >
+        保存草稿
+      </button>
+      <button
+        type="button"
+        class="ui-btn ui-btn--primary"
+        :disabled="submitting || uploading"
+        data-testid="upload-submit-review"
+        @click="save(true)"
+      >
+        {{ submitting ? '提交中...' : '保存并提交审核' }}
+      </button>
+    </template>
+  </UiDialog>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+
+import UiDialog from '@/components/ui/UiDialog.vue'
+import {
+  checkDuplicateAppName,
+  createUserAppDraft,
+  submitUserAppReview,
+  uploadAndInspectPackage,
+} from '@/modules/apps/services/api/userApps'
+import type {
+  AppVisibility,
+  BusinessCategory,
+  IntegrationTier,
+  RuntimeKind,
+  UploadInspectResult,
+} from '@/modules/apps/types'
+
+const props = defineProps<{
+  open: boolean
+  category: BusinessCategory
+}>()
+
+const emit = defineEmits<{
+  close: []
+  saved: [payload: { autoPublished?: boolean }]
+}>()
+
+const categoryLabels: Record<BusinessCategory, string> = {
+  simulation_resource: '仿真资源',
+  simulation_app: '仿真 App',
+  compute_tool: '仿真计算工具',
+}
+
+const runtimeCatalog: Record<BusinessCategory, Array<{ value: RuntimeKind; label: string }>> = {
+  simulation_resource: [
+    { value: 'remote_instance', label: '远程节点软件实例（RDP / VNC / SSH）' },
+    { value: 'external_web', label: '大型独立 B/S 仿真集群' },
+  ],
+  simulation_app: [
+    { value: 'static_h5', label: '纯前端静态包（H5 + JS + CSS .zip）' },
+    { value: 'external_web', label: '第三方独立 B/S Web 系统' },
+    { value: 'win_exe', label: 'Windows 可执行程序（.exe / .zip 便携包）' },
+    { value: 'linux_bin', label: 'Linux 可执行程序（AppImage / .tar.gz / ELF）' },
+  ],
+  compute_tool: [
+    { value: 'static_h5', label: '纯前端静态包（H5 + JS + CSS .zip）' },
+    { value: 'external_web', label: '第三方独立 B/S Web 工具' },
+    { value: 'win_exe', label: 'Windows 可执行程序（.exe / .zip 便携包）' },
+    { value: 'linux_bin', label: 'Linux 可执行程序（AppImage / .tar.gz / ELF）' },
+  ],
+}
+
+const dialogTitle = computed(() => `上传 / 申报：${categoryLabels[props.category]}`)
+const runtimeOptions = computed(() => runtimeCatalog[props.category])
+
+const form = reactive({
+  name: '',
+  app_code: '',
+  version: '1.0.0',
+  runtime_kind: 'static_h5' as RuntimeKind,
+  integration_tier: 'tier1_launch' as IntegrationTier,
+  visibility: 'public' as AppVisibility,
+  icon: 'desktop',
+  summary: '',
+  manual_md: '',
+  entry_file: 'index.html',
+  entry_url: '',
+})
+
+const openMode = ref<'embedded' | 'new_tab'>('embedded')
+const callbackMode = ref<'push_sdk' | 'webhook'>('push_sdk')
+const cancelWebhookUrl = ref('')
+const safeArgsTemplate = ref('')
+const maxConcurrent = ref(1)
+const sidecarMode = ref<'output_dir_auto' | 'local_http_sdk'>('output_dir_auto')
+const linuxUiMode = ref<'gui_vnc' | 'tui_ssh' | 'headless_batch'>('gui_vnc')
+const linuxCpuCores = ref(2)
+const linuxMemoryMb = ref(2048)
+const remoteHostname = ref('')
+const remoteProtocol = ref<'rdp' | 'vnc' | 'ssh'>('rdp')
+const remotePort = ref(3389)
+
+const uploading = ref(false)
+const submitting = ref(false)
+const errorMessage = ref('')
+const duplicateWarning = ref('')
+const inspectResult = ref<UploadInspectResult | null>(null)
+
+const needsPackageUpload = computed(() =>
+  ['static_h5', 'win_exe', 'linux_bin'].includes(form.runtime_kind),
+)
+
+const acceptedExtensions = computed(() => {
+  if (form.runtime_kind === 'static_h5') return '.zip'
+  if (form.runtime_kind === 'win_exe') return '.exe,.zip'
+  if (form.runtime_kind === 'linux_bin') return '.AppImage,.tar.gz,.tgz,.bin,.elf'
+  return ''
+})
+
+const uploadHint = computed(() => {
+  if (form.runtime_kind === 'static_h5') return '选择 .zip 静态包（平台自动扫描所有 .html 入口）'
+  if (form.runtime_kind === 'win_exe') return '选择单文件 .exe 或便携目录 .zip 包'
+  return '选择 .AppImage、.tar.gz 自包含包或静态 ELF 64-bit 文件'
+})
+
+const defaultEntryPlaceholder = computed(() => {
+  if (form.runtime_kind === 'static_h5') return 'index.html'
+  if (form.runtime_kind === 'win_exe') return 'app.exe'
+  return 'bin/solver'
+})
+
+const entryCandidates = computed(() => {
+  if (!inspectResult.value) return []
+  if (form.runtime_kind === 'static_h5') return inspectResult.value.html_candidates
+  if (form.runtime_kind === 'win_exe') return inspectResult.value.exe_candidates
+  return inspectResult.value.exec_candidates
+})
+
+watch(
+  () => [props.open, props.category] as const,
+  ([isOpen, cat]) => {
+    if (!isOpen) return
+    errorMessage.value = ''
+    duplicateWarning.value = ''
+    inspectResult.value = null
+    form.runtime_kind = runtimeCatalog[cat][0].value
+    form.entry_file = form.runtime_kind === 'static_h5' ? 'index.html' : ''
+    form.entry_url = ''
+  },
+)
+
+watch(
+  () => form.runtime_kind,
+  () => {
+    inspectResult.value = null
+    if (form.runtime_kind === 'static_h5') {
+      form.entry_file = 'index.html'
+      openMode.value = 'embedded'
+    } else if (form.runtime_kind === 'external_web') {
+      openMode.value = 'new_tab'
+    } else {
+      form.entry_file = ''
+    }
+  },
+)
+
+async function handleNameBlur() {
+  if (form.name.trim().length < 2) {
+    duplicateWarning.value = ''
+    return
+  }
+  try {
+    const res = await checkDuplicateAppName(form.name.trim(), props.category)
+    duplicateWarning.value = res.data.duplicate
+      ? `检测到同名应用「${res.data.existing_name}」，若后台启用防重开关将被拦截`
+      : ''
+  } catch {
+    duplicateWarning.value = ''
+  }
+}
+
+async function handleFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploading.value = true
+  errorMessage.value = ''
+  try {
+    const res = await uploadAndInspectPackage(form.runtime_kind, file)
+    inspectResult.value = res.data
+    if (res.data.suggested_entry) {
+      form.entry_file = res.data.suggested_entry
+    }
+  } catch (error) {
+    inspectResult.value = null
+    errorMessage.value = extractError(error, '上传探包失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+function buildFormConfig(): Record<string, unknown> {
+  if (form.runtime_kind === 'static_h5') {
+    return {
+      open_mode: openMode.value,
+      sdk_permissions: form.integration_tier === 'tier2_sdk' ? ['workspace_read', 'workspace_write', 'task_lifecycle'] : [],
+    }
+  }
+  if (form.runtime_kind === 'external_web') {
+    return {
+      open_mode: openMode.value,
+      callback_mode: callbackMode.value,
+      cancel_webhook_url: callbackMode.value === 'webhook' ? cancelWebhookUrl.value : '',
+    }
+  }
+  if (form.runtime_kind === 'win_exe') {
+    return {
+      safe_args_template: safeArgsTemplate.value,
+      max_concurrent: maxConcurrent.value,
+      sidecar_mode: sidecarMode.value,
+    }
+  }
+  if (form.runtime_kind === 'linux_bin') {
+    return {
+      ui_mode: linuxUiMode.value,
+      cpu_cores: linuxCpuCores.value,
+      memory_mb: linuxMemoryMb.value,
+    }
+  }
+  return {
+    hostname: remoteHostname.value,
+    protocol: remoteProtocol.value,
+    port: remotePort.value,
+  }
+}
+
+function extractError(error: unknown, fallback: string) {
+  if (error && typeof error === 'object' && 'response' in error) {
+    const resp = (error as { response?: { data?: { detail?: { message?: string } | string } } }).response
+    const detail = resp?.data?.detail
+    if (typeof detail === 'string') return detail
+    if (detail && typeof detail === 'object' && detail.message) return detail.message
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
+async function save(submitImmediately: boolean) {
+  errorMessage.value = ''
+  submitting.value = true
+  try {
+    const createRes = await createUserAppDraft({
+      business_category: props.category,
+      runtime_kind: form.runtime_kind,
+      integration_tier: form.integration_tier,
+      name: form.name,
+      app_code: form.app_code,
+      version: form.version,
+      visibility: form.visibility,
+      icon: form.icon,
+      summary: form.summary,
+      manual_md: form.manual_md,
+      entry_file: form.entry_file,
+      entry_url: form.entry_url,
+      staged_upload_token: inspectResult.value?.staged_upload_token || null,
+      form_config: buildFormConfig(),
+    })
+    let autoPublished = false
+    if (submitImmediately) {
+      const submitRes = await submitUserAppReview(createRes.data.app.id)
+      autoPublished = Boolean(submitRes.data.auto_published)
+    }
+    emit('saved', { autoPublished })
+    emit('close')
+  } catch (error) {
+    errorMessage.value = extractError(error, '保存应用失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+function submitForm() {
+  void save(true)
+}
+</script>
+
+<style scoped>
+.upload-form {
+  display: grid;
+  gap: 16px;
+}
+
+.upload-form__alert {
+  padding: 10px 12px;
+  border-radius: var(--portal-radius-sm);
+  font-size: 13px;
+}
+
+.upload-form__alert--error {
+  border: 1px solid var(--portal-danger-border);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
+}
+
+.form-section {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+}
+
+.form-section legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--portal-ink);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--portal-body);
+}
+
+.field input,
+.field select,
+.field textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--portal-border-strong);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface);
+  color: var(--portal-ink);
+  font: inherit;
+}
+
+.field__warn {
+  color: var(--portal-warning);
+  font-size: 11.5px;
+}
+
+.inline-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.upload-box {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px dashed var(--portal-primary-border);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface);
+}
+
+.upload-box__picker {
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--portal-ink);
+}
+
+.upload-box__meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--portal-muted);
+}
+
+.upload-box__meta--ok {
+  color: var(--portal-success);
+}
+</style>

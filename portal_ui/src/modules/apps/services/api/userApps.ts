@@ -86,9 +86,42 @@ export function getAdminUserAppDiff(appId: number) {
 }
 
 export function approveAdminUserApp(appId: number, publishImmediately = true) {
-  return http.post(`/api/admin/user-apps/${appId}/approve`, {
+  return http.post<{
+    app: UserAppRecord
+    sdk_credentials?: { client_id: string; client_secret: string }
+  }>(`/api/admin/user-apps/${appId}/approve`, {
     publish_immediately: publishImmediately,
   })
+}
+
+export function launchUserApp(appId: number) {
+  return http.post<{
+    status: string
+    redirect_url: string
+    connection_name: string
+    app_id: number
+    app_name: string
+    version: string
+    runtime_kind: string
+    integration_tier: string
+    runner_alias: string
+    rds_host: string
+    task_id?: string | null
+    sdk_endpoint?: string | null
+  }>(`/api/user-apps/${appId}/launch`)
+}
+
+export function getUserAppCredentials(appId: number) {
+  return http.get<{
+    has_credentials: boolean
+    client_id: string | null
+    status: string
+    last_used_at: string | null
+  }>(`/api/user-apps/${appId}/credentials`)
+}
+
+export function rotateUserAppCredentials(appId: number) {
+  return http.post<{ client_id: string; client_secret: string }>(`/api/user-apps/${appId}/credentials/rotate`)
 }
 
 export function rejectAdminUserApp(appId: number, reason: string) {

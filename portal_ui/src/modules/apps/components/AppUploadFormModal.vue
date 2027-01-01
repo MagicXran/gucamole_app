@@ -52,10 +52,17 @@
 
           <label class="field">
             <span>接口接入层级 *</span>
-            <select v-model="form.integration_tier" data-testid="upload-tier-select">
+            <select v-if="props.category !== 'compute_tool'" v-model="form.integration_tier" data-testid="upload-tier-select">
               <option value="tier1_launch">L1 轻量打开（零代码改造直开/跳转）</option>
               <option value="tier2_sdk">L2 SDK 深度嵌入（任务进度、日志、取消与归档）</option>
             </select>
+            <input
+              v-else
+              type="text"
+              readonly
+              value="L1 轻量打开（计算工具仅支持 L1，不涉及 L2）"
+              data-testid="upload-tier-readonly"
+            >
           </label>
 
           <label class="field">
@@ -115,12 +122,21 @@
 
           <label class="field">
             <span>入口文件（自动探测下拉选择）*</span>
+            <input
+              v-if="entryOptionItems.length > 6"
+              v-model.trim="entryFilter"
+              type="search"
+              placeholder="输入关键字快速筛选入口 HTML（支持按中文标题或路径过滤）..."
+              data-testid="upload-entry-filter"
+            >
             <select
-              v-if="entryCandidates.length > 0"
+              v-if="entryOptionItems.length > 0"
               v-model="form.entry_file"
               data-testid="upload-entry-select"
             >
-              <option v-for="cand in entryCandidates" :key="cand" :value="cand">{{ cand }}</option>
+              <option v-for="opt in filteredEntryOptionItems" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
             </select>
             <input
               v-else
@@ -130,7 +146,7 @@
               data-testid="upload-entry-input"
             >
             <small v-if="entryCandidates.length > 1" class="field__hint" data-testid="upload-multi-entry-hint">
-              已识别 {{ entryCandidates.length }} 个入口文件，请手动下拉选择本次发布的主入口。
+              已识别 {{ entryCandidates.length }} 个入口文件<template v-if="inspectResult?.supports_auto_hub">（其中 {{ inspectResult.real_html_count }} 个有效工具，默认推荐自动生成聚合导航页，也可手动单选指定 HTML）</template><template v-else>，请手动下拉选择本次发布的主入口</template>。
             </small>
           </label>
         </template>
@@ -359,6 +375,7 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const duplicateWarning = ref('')
 const inspectResult = ref<UploadInspectResult | null>(null)
+const entryFilter = ref('')
 
 const needsPackageUpload = computed(() =>
   ['static_h5', 'win_exe', 'linux_bin'].includes(form.runtime_kind),
@@ -390,6 +407,43 @@ const entryCandidates = computed(() => {
   return inspectResult.value.exec_candidates
 })
 
+const entryOptionItems = computed(() => {
+  if (!inspectResult.value) return [] as Array<{ value: string; label: string }>
+  if (form.runtime_kind === 'static_h5') {
+    const items: Array<{ value: string; label: string }> = []
+    if (inspectResult.value.supports_auto_hub) {
+      const count = inspectResult.value.real_html_count || inspectResult.value.html_candidates.length
+      items.push({
+        value: '__auto_hub__',
+        label: `【推荐】自动生成多工具聚合导航页（聚合全部 ${count} 个工具）`,
+      })
+    }
+    const rich = inspectResult.value.html_entries
+    if (rich && rich.length > 0) {
+      for (const entry of rich) {
+        const prefix = entry.is_utility ? '[辅助/旧版] ' : ''
+        const title = entry.title ? `${entry.title} — ` : ''
+        items.push({ value: entry.path, label: `${prefix}${title}${entry.path}` })
+      }
+      return items
+    }
+    for (const cand of inspectResult.value.html_candidates) {
+      items.push({ value: cand, label: cand })
+    }
+    return items
+  }
+  return entryCandidates.value.map((cand) => ({ value: cand, label: cand }))
+})
+
+const filteredEntryOptionItems = computed(() => {
+  const q = entryFilter.value.trim().toLowerCase()
+  if (!q) return entryOptionItems.value
+  const matched = entryOptionItems.value.filter(
+    (item) => item.value === '__auto_hub__' || item.label.toLowerCase().includes(q) || item.value.toLowerCase().includes(q),
+  )
+  return matched.length > 0 ? matched : entryOptionItems.value
+})
+
 watch(
   () => [props.open, props.category] as const,
   ([isOpen, cat]) => {
@@ -397,7 +451,9 @@ watch(
     errorMessage.value = ''
     duplicateWarning.value = ''
     inspectResult.value = null
+    entryFilter.value = ''
     form.runtime_kind = runtimeCatalog[cat][0].value
+    form.integration_tier = 'tier1_launch'
     form.entry_file = form.runtime_kind === 'static_h5' ? 'index.html' : ''
     form.entry_url = ''
   },

@@ -3,6 +3,12 @@ export type RuntimeKind = 'static_h5' | 'external_web' | 'win_exe' | 'linux_bin'
 export type IntegrationTier = 'tier1_launch' | 'tier2_sdk'
 export type AppVisibility = 'private' | 'department' | 'public'
 
+export type HtmlEntryInfo = {
+  path: string
+  title: string
+  is_utility: boolean
+}
+
 export type UploadInspectResult = {
   staged_upload_token: string
   sha256: string
@@ -10,6 +16,9 @@ export type UploadInspectResult = {
   original_filename: string
   runtime_kind: RuntimeKind
   html_candidates: string[]
+  html_entries?: HtmlEntryInfo[]
+  real_html_count?: number
+  supports_auto_hub?: boolean
   exe_candidates: string[]
   exec_candidates: string[]
   suggested_entry: string

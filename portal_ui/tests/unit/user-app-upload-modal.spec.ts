@@ -62,6 +62,9 @@ describe('Three-card no-manifest app upload flow', () => {
     })
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="upload-tier-select"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="upload-tier-readonly"]').attributes('value')).toContain('仅支持 L1')
+
     await wrapper.get('[data-testid="upload-name-input"]').setValue('公式计算器')
     await wrapper.get('[data-testid="upload-summary-input"]').setValue('纯前端钢材物性计算')
     const fileInput = wrapper.get('[data-testid="upload-file-input"]')

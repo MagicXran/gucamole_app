@@ -79,6 +79,53 @@ class AppSdkGatewayService:
             return None
         return self.issue_credentials(app_id)
 
+    def get_credential_status(self, app_id: int) -> dict[str, Any]:
+        row = self._db.execute_query(
+            """
+            SELECT client_id, status, last_used_at, created_at
+            FROM app_sdk_credential
+            WHERE app_id = %(app_id)s AND status = 'active'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            {"app_id": app_id},
+            fetch_one=True,
+        )
+        if not row:
+            return {"has_credentials": False, "client_id": None, "status": "unissued", "last_used_at": None}
+        last_used = row.get("last_used_at")
+        return {
+            "has_credentials": True,
+            "client_id": str(row["client_id"]),
+            "status": str(row["status"]),
+            "last_used_at": last_used.strftime("%Y-%m-%d %H:%M:%S") if hasattr(last_used, "strftime") else last_used,
+        }
+
+    def rotate_credentials(self, app_id: int) -> dict[str, str]:
+        self._db.execute_update(
+            "UPDATE app_sdk_credential SET status = 'revoked' WHERE app_id = %(app_id)s AND status = 'active'",
+            {"app_id": app_id},
+        )
+        return self.issue_credentials(app_id)
+
+    def mint_app_session_token(
+        self,
+        *,
+        app_id: int,
+        user_id: int,
+        username: str,
+        department: str = "",
+    ) -> str:
+        token_payload = {
+            "type": "app_sdk_session",
+            "app_id": int(app_id),
+            "user_id": int(user_id),
+            "username": str(username),
+            "department": str(department or ""),
+            "exp": datetime.now(timezone.utc) + timedelta(seconds=APP_SESSION_TTL_SECONDS),
+        }
+        return jwt.encode(token_payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
     def issue_launch_context(
         self,
         *,

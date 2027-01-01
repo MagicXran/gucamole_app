@@ -320,3 +320,21 @@ def test_mysql_dedup_lock_commits_and_rolls_back_transactions():
         with busy_repo.dedup_lock():
             events.append("should_not_run")
     assert events == ["get_lock", "rollback", "cursor_close", "conn_close"]
+
+
+def test_compute_tool_rejects_tier2_sdk(tmp_path: Path):
+    svc = UserAppService(repo=FakeUserAppRepo(), policy_service=FakePolicyService(), packages_root=tmp_path)
+    with pytest.raises(DomainError) as exc:
+        svc.create_draft(
+            owner_user_id=2,
+            payload={
+                "business_category": "compute_tool",
+                "runtime_kind": "static_h5",
+                "integration_tier": "tier2_sdk",
+                "name": "计算工具L2拦截测试",
+                "version": "1.0.0",
+                "entry_file": "index.html",
+            },
+        )
+    assert exc.value.status_code == 400
+    assert exc.value.code == "compute_tool_l1_only"

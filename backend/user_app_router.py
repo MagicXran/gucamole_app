@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.audit import log_action
@@ -288,3 +289,199 @@ def get_app_versions(app_id: int, user: UserInfo = Depends(get_current_user)):
     if not user.is_admin and int(app_row.get("owner_user_id") or 0) != user.user_id:
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "无权查看版本历史"})
     return {"items": app_repo.list_app_versions(app_id)}
+
+
+@router.get("/{app_id}/credentials")
+def get_app_credentials(app_id: int, user: UserInfo = Depends(get_current_user)):
+    app_row = app_repo.get_app(app_id)
+    if not app_row:
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在"})
+    if not user.is_admin and int(app_row.get("owner_user_id") or 0) != user.user_id:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "仅作者或管理员可查看 SDK 凭证"})
+    from backend.app_sdk_gateway_router import gateway_service
+
+    return gateway_service.get_credential_status(app_id)
+
+
+@router.post("/{app_id}/credentials/rotate")
+def rotate_app_credentials(app_id: int, request: Request, user: UserInfo = Depends(get_current_user)):
+    app_row = app_repo.get_app(app_id)
+    if not app_row:
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在"})
+    if not user.is_admin and int(app_row.get("owner_user_id") or 0) != user.user_id:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "仅作者或管理员可重置 SDK 凭证"})
+    if str(app_row.get("integration_tier") or "") != "tier2_sdk":
+        raise HTTPException(status_code=400, detail={"code": "not_tier2_sdk", "message": "仅 L2 SDK 应用支持签发凭证"})
+    from backend.app_sdk_gateway_router import gateway_service
+
+    creds = gateway_service.rotate_credentials(app_id)
+    log_action(
+        user.user_id,
+        user.username,
+        "user_app_rotate_credentials",
+        "catalog_app",
+        app_id,
+        str(app_row["name"]),
+        ip_address=get_client_ip(request),
+    )
+    return creds
+
+
+@router.get("/{app_id}/versions/{version_id}/package")
+def download_app_version_package(app_id: int, version_id: int, user: UserInfo = Depends(get_current_user)):
+    app_row = app_repo.get_app(app_id)
+    if not app_row:
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在"})
+    if not user.is_admin and int(app_row.get("owner_user_id") or 0) != user.user_id:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "仅作者或管理员可下载安装包"})
+    ver = app_repo.get_version(version_id)
+    if not ver or int(ver.get("app_id") or 0) != app_id or not ver.get("package_rel_path"):
+        raise HTTPException(status_code=404, detail={"code": "package_not_found", "message": "安装包不存在"})
+    root = user_app_service._packages_root
+    pkg_dir = (root / str(ver["package_rel_path"])).resolve()
+    if not str(pkg_dir).startswith(str(root) + "/") and not str(pkg_dir).startswith(str(root) + "\\"):
+        raise HTTPException(status_code=400, detail={"code": "invalid_path", "message": "包路径非法"})
+    entry_name = Path(str(ver.get("entry_file") or "")).name
+    target = (pkg_dir / entry_name).resolve() if entry_name else None
+    if not target or not target.is_file():
+        raise HTTPException(status_code=404, detail={"code": "entry_not_found", "message": "入口文件不存在"})
+    return FileResponse(path=str(target), filename=target.name)
+
+
+@router.post("/{app_id}/launch")
+async def launch_user_app(
+    app_id: int,
+    request: Request,
+    user: UserInfo = Depends(get_current_user),
+):
+    """启动已上架的自研 Windows .exe 应用（通过 ||portal-userapp-runner 接入 Guacamole RemoteApp）。"""
+    app_row = app_repo.get_app(app_id)
+    if not app_row or not app_row.get("is_active", 1):
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在或已停用"})
+    is_owner = int(app_row.get("owner_user_id") or 0) == user.user_id
+    if app_row.get("review_status") != "published" and not (user.is_admin or is_owner):
+        raise HTTPException(status_code=403, detail={"code": "app_not_published", "message": "应用尚未上架"})
+    if not user.is_admin and not is_owner:
+        vis = str(app_row.get("visibility") or "public")
+        if vis == "private":
+            raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "该应用仅作者可见"})
+        if vis == "department":
+            my_dept = app_repo.get_user_department(user.user_id)
+            owner_dept = app_repo.get_user_department(int(app_row.get("owner_user_id") or 0))
+            if not my_dept or my_dept != owner_dept:
+                raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "该应用仅同部门可见"})
+
+    runtime_kind = str(app_row.get("runtime_kind") or "")
+    if runtime_kind != "win_exe":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "unsupported_launch_runtime", "message": f"运行形态 {runtime_kind} 请通过对应宿主入口启动"},
+        )
+
+    ver_id = app_row.get("published_version_id") or app_row.get("editing_version_id")
+    ver = app_repo.get_version(int(ver_id)) if ver_id else None
+    if not ver or not ver.get("entry_file"):
+        raise HTTPException(status_code=404, detail={"code": "version_not_found", "message": "应用版本或入口文件缺失"})
+
+    host = (
+        request.headers.get("host")
+        or request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    )
+    scheme = (request.headers.get("x-forwarded-proto", "http").split(",")[0].strip() or "http")
+    dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
+    sdk_endpoint = f"{scheme}://{host}/api/app-sdk/v1" if host else ""
+
+    form_cfg = ver.get("form_config_json") or {}
+    safe_args = str(form_cfg.get("safe_args_template") or "")
+    pkg_dir = user_app_service._packages_root / str(ver.get("package_rel_path") or "")
+    direct_exe_sha = None
+    try:
+        if pkg_dir.is_dir() and len(list(pkg_dir.iterdir())) == 1:
+            direct_exe_sha = str(ver.get("package_sha256") or "") or None
+    except OSError:
+        direct_exe_sha = None
+
+    task_id: str | None = None
+    app_token: str | None = None
+    integration_tier = str(app_row.get("integration_tier") or "tier1_launch")
+    if integration_tier == "tier2_sdk":
+        from backend.app_sdk_gateway_router import gateway_service
+
+        task_row = gateway_service.create_task(
+            app_id=app_id,
+            user_id=user.user_id,
+            title=f"{app_row['name']} v{ver['version']}",
+            entry_path=str(ver["entry_file"]),
+            params={"runtime_kind": "win_exe", "version": ver["version"]},
+            task_kind="external_app_task",
+        )
+        task_id = str(task_row["task_id"])
+        department = app_repo.get_user_department(user.user_id)
+        app_token = gateway_service.mint_app_session_token(
+            app_id=app_id,
+            user_id=user.user_id,
+            username=user.username,
+            department=department,
+        )
+
+    from backend.router import _build_all_connections_with_errors, build_user_win_exe_connection, guac_service
+
+    connections, _ = _build_all_connections_with_errors(user.user_id)
+    try:
+        connection_name, win_conn, rds_host = build_user_win_exe_connection(
+            user_id=user.user_id,
+            app_id=app_id,
+            app_code=str(app_row["app_code"]),
+            version=str(ver["version"]),
+            entry_file=str(ver["entry_file"]),
+            sha256=direct_exe_sha,
+            safe_args=safe_args,
+            task_id=task_id,
+            sdk_endpoint=sdk_endpoint if task_id else None,
+            app_token=app_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail={"code": "rds_not_configured", "message": str(exc)}) from exc
+
+    connections.update(win_conn)
+    guac_username = f"portal_u{user.user_id}"
+    if integration_tier == "tier2_sdk":
+        guac_service.invalidate_session(guac_username)
+
+    try:
+        redirect_url = await guac_service.launch_connection(
+            username=guac_username,
+            connections=connections,
+            target_connection_name=connection_name,
+            external_url=dynamic_external_url,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "guacamole_launch_failed", "message": f"Guacamole 通道启动失败: {exc}"},
+        ) from exc
+
+    log_action(
+        user.user_id,
+        user.username,
+        "user_app_launch_win_exe",
+        "catalog_app",
+        app_id,
+        str(app_row["name"]),
+        detail={"version": ver["version"], "integration_tier": integration_tier, "task_id": task_id, "rds_host": rds_host},
+        ip_address=get_client_ip(request),
+    )
+    return {
+        "status": "started",
+        "redirect_url": redirect_url,
+        "connection_name": connection_name,
+        "app_id": app_id,
+        "app_name": str(app_row["name"]),
+        "version": str(ver["version"]),
+        "runtime_kind": runtime_kind,
+        "integration_tier": integration_tier,
+        "runner_alias": "||portal-userapp-runner",
+        "rds_host": rds_host,
+        "task_id": task_id,
+        "sdk_endpoint": sdk_endpoint if task_id else None,
+    }

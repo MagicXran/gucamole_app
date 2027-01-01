@@ -130,10 +130,33 @@
                 >
                   重新上架
                 </button>
+                <button
+                  v-if="item.integration_tier === 'tier2_sdk'"
+                  type="button"
+                  class="ui-btn"
+                  :data-testid="`app-credentials-btn-${item.id}`"
+                  @click="openCredentials(item)"
+                >
+                  SDK 凭证
+                </button>
               </td>
             </tr>
           </tbody>
         </table>
+
+        <div v-if="credBanner" class="cred-banner" data-testid="app-credentials-banner">
+          <div>
+            <strong>{{ credBanner.appName }} · L2 SDK 凭证</strong>
+            <p class="mono">client_id: {{ credBanner.client_id || '尚未签发（审批上架后自动签发或点击下方重置）' }}</p>
+            <p v-if="credBanner.client_secret" class="mono">client_secret（仅展示一次）: {{ credBanner.client_secret }}</p>
+          </div>
+          <div class="cred-banner__actions">
+            <button type="button" class="ui-btn ui-btn--primary" @click="rotateCredentials(credBanner.appId, credBanner.appName)">
+              {{ credBanner.client_id ? '重置密钥' : '立即签发' }}
+            </button>
+            <button type="button" class="ui-btn" @click="credBanner = null">关闭</button>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -158,8 +181,11 @@ import AppUploadFormModal from '@/modules/apps/components/AppUploadFormModal.vue
 import {
   authorRepublishApp,
   authorUnpublishApp,
+  getUserAppCredentials,
+  launchUserApp,
   listMyApps,
   listPlazaApps,
+  rotateUserAppCredentials,
   submitUserAppReview,
   withdrawUserAppReview,
 } from '@/modules/apps/services/api/userApps'
@@ -176,6 +202,7 @@ const myApps = ref<UserAppRecord[]>([])
 
 const modalOpen = ref(false)
 const modalCategory = ref<BusinessCategory>('simulation_app')
+const credBanner = ref<{ appId: number; appName: string; client_id: string | null; client_secret?: string } | null>(null)
 
 const tabs = computed<TabItem[]>(() => [
   { value: 'plaza', label: '应用广场', count: plazaApps.value.length },
@@ -258,16 +285,81 @@ function openUploadModal(category: BusinessCategory) {
   modalOpen.value = true
 }
 
-function openApp(item: UserAppRecord) {
+async function openApp(item: UserAppRecord) {
   if (item.runtime_kind === 'static_h5' || item.runtime_kind === 'external_web') {
     void router.push(`/apps/${item.id}/run`)
     return
   }
+  if (item.runtime_kind === 'win_exe') {
+    const popup = window.open('', '_blank')
+    try {
+      const res = await launchUserApp(item.id)
+      if (popup) {
+        popup.location.href = res.data.redirect_url
+      } else {
+        window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+      }
+      pushToast({
+        title: `已发起 ${item.name} 远程启动`,
+        detail: res.data.task_id
+          ? `任务 ${res.data.task_id} 已建立，可在任务监控页实时查看进度与日志。`
+          : `通道 ${res.data.runner_alias} (${res.data.rds_host}) 已建立。`,
+        tone: 'success',
+      })
+      if (item.integration_tier === 'tier2_sdk') {
+        void router.push(`/apps/${item.id}/run`)
+      }
+    } catch (error) {
+      if (popup) popup.close()
+      pushToast({
+        title: `启动 ${item.name} 失败`,
+        detail: error instanceof Error ? error.message : '请确认 Windows 远程节点与执行宿主已就绪',
+        tone: 'danger',
+      })
+    }
+    return
+  }
   pushToast({
     title: `正在准备 ${item.name}`,
-    detail: '桌面/容器类自研应用经 Guacamole 通道启动（见 PR-5 / PR-6）。',
+    detail: '该运行形态需配置对应执行节点后启动。',
     tone: 'info',
   })
+}
+
+async function openCredentials(item: UserAppRecord) {
+  try {
+    const res = await getUserAppCredentials(item.id)
+    credBanner.value = {
+      appId: item.id,
+      appName: item.name,
+      client_id: res.data.client_id,
+    }
+  } catch (error) {
+    pushToast({
+      title: '读取 SDK 凭证失败',
+      detail: error instanceof Error ? error.message : '请稍后重试',
+      tone: 'danger',
+    })
+  }
+}
+
+async function rotateCredentials(appId: number, appName: string) {
+  try {
+    const res = await rotateUserAppCredentials(appId)
+    credBanner.value = {
+      appId,
+      appName,
+      client_id: res.data.client_id,
+      client_secret: res.data.client_secret,
+    }
+    pushToast({ title: '已签发新的 L2 SDK 凭证，请及时保存密钥', tone: 'success' })
+  } catch (error) {
+    pushToast({
+      title: '重置 SDK 凭证失败',
+      detail: error instanceof Error ? error.message : '请稍后重试',
+      tone: 'danger',
+    })
+  }
 }
 
 async function runAction(action: () => Promise<unknown>, okMsg: string) {
@@ -481,5 +573,26 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.cred-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--portal-primary-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+}
+
+.cred-banner p {
+  margin: 4px 0 0;
+}
+
+.cred-banner__actions {
+  display: flex;
+  gap: 8px;
 }
 </style>

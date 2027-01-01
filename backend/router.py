@@ -3,9 +3,10 @@ FastAPI 路由 - RemoteApp 门户 API
 """
 
 import logging
+import os
 import re
 import uuid
-from typing import List
+from typing import Any, List
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 
@@ -93,6 +94,227 @@ def _build_rdp_drive_name(drive_label: object = _USER_SPACE_LABEL) -> str:
         fallback=_USER_SPACE_LABEL,
         max_length=_DRIVE_NAME_MAX_LENGTH,
     )
+
+
+def _resolve_userapp_rds_template() -> dict[str, Any] | None:
+    """解析自研 win_exe 运行所用的 Windows RDS 宿主模板（环境变量优先，缺省回退首个启用 RDP 节点）。"""
+    env_host = os.environ.get("PORTAL_USERAPP_RDS_HOST", "").strip()
+    if env_host:
+        return {
+            "hostname": env_host,
+            "port": int(os.environ.get("PORTAL_USERAPP_RDS_PORT", "3389") or 3389),
+            "rdp_username": os.environ.get("PORTAL_USERAPP_RDS_USERNAME", ""),
+            "rdp_password": os.environ.get("PORTAL_USERAPP_RDS_PASSWORD", ""),
+            "domain": os.environ.get("PORTAL_USERAPP_RDS_DOMAIN", ""),
+            "security": os.environ.get("PORTAL_USERAPP_RDS_SECURITY", "nla") or "nla",
+            "ignore_cert": True,
+            "disable_gfx": 1,
+            "resize_method": "display-update",
+            "enable_wallpaper": 0,
+            "enable_font_smoothing": 1,
+            "disable_copy": 0,
+            "disable_paste": 0,
+            "enable_audio": 1,
+        }
+    try:
+        row = db.execute_query(
+            """
+            SELECT hostname, port, rdp_username, rdp_password, domain, security,
+                   ignore_cert, color_depth, disable_gfx, resize_method,
+                   enable_wallpaper, enable_font_smoothing,
+                   disable_copy, disable_paste, enable_audio,
+                   timezone, keyboard_layout
+            FROM remote_app
+            WHERE is_active = 1 AND (protocol IS NULL OR LOWER(protocol) = 'rdp')
+            ORDER BY id ASC
+            LIMIT 1
+            """,
+            fetch_one=True,
+        )
+        return row if isinstance(row, dict) and row.get("hostname") else None
+    except Exception:
+        return None
+
+
+def _build_win_exe_runner_args(
+    *,
+    app_code: str,
+    version: str,
+    entry_file: str,
+    sha256: str | None = None,
+    safe_args: str = "",
+    task_id: str | None = None,
+    sdk_endpoint: str | None = None,
+    app_token: str | None = None,
+) -> str:
+    parts = [
+        f"--app-code {app_code}",
+        f"--version {version}",
+        f'--entry "{entry_file}"',
+    ]
+    if sha256:
+        parts.append(f"--sha256 {sha256}")
+    if safe_args:
+        parts.append(f'--args "{safe_args}"')
+    if task_id:
+        parts.append(f"--task-id {task_id}")
+    if sdk_endpoint:
+        parts.append(f"--sdk-endpoint {sdk_endpoint}")
+    if app_token:
+        parts.append(f"--app-token {app_token}")
+    return " ".join(parts)
+
+
+def build_user_win_exe_connection(
+    *,
+    user_id: int,
+    app_id: int,
+    app_code: str,
+    version: str,
+    entry_file: str,
+    sha256: str | None = None,
+    safe_args: str = "",
+    task_id: str | None = None,
+    sdk_endpoint: str | None = None,
+    app_token: str | None = None,
+    rds_template: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any], str]:
+    """按 P4/P6/P7 规则将自研 win_exe 装配为 ||portal-userapp-runner Guacamole 连接。"""
+    template = rds_template or _resolve_userapp_rds_template()
+    if not template or not template.get("hostname"):
+        raise ValueError("尚未配置 Windows RemoteApp 运行节点，无法启动 .exe 应用")
+
+    guacamole_cfg = CONFIG.get("guacamole", {})
+    drive_cfg = guacamole_cfg.get("drive", {})
+    client_name = _build_rdp_client_name(guacamole_cfg.get("client_name", _DEFAULT_CLIENT_NAME))
+    drive_enabled = drive_cfg.get("enabled", False)
+    drive_name = _build_rdp_drive_name(drive_cfg.get("name", _USER_SPACE_LABEL))
+    drive_base = drive_cfg.get("base_path", "/drive")
+    drive_create = drive_cfg.get("create_path", True)
+    drive_disable_download = bool(drive_cfg.get("disable_download", False))
+    drive_disable_upload = bool(drive_cfg.get("disable_upload", False))
+    user_drive_path = f"{drive_base}/portal_u{user_id}" if drive_enabled else ""
+
+    runner_args = _build_win_exe_runner_args(
+        app_code=app_code,
+        version=version,
+        entry_file=entry_file,
+        sha256=sha256,
+        safe_args=safe_args,
+        task_id=task_id,
+        sdk_endpoint=sdk_endpoint,
+        app_token=app_token,
+    )
+    pseudo_app = {
+        **template,
+        "remote_app": "||portal-userapp-runner",
+        "remote_app_dir": "",
+        "remote_app_args": runner_args,
+        "security_mode": "user_app_remoteapp",
+    }
+    strategy = launch_policy_registry.get("user_app_remoteapp")
+    resolved = strategy.resolve_launch(
+        pseudo_app,
+        LaunchContext(
+            user_id=user_id,
+            drive_name=drive_name,
+            drive_enabled=drive_enabled,
+            user_drive_path=user_drive_path,
+            global_disable_download=drive_disable_download,
+            global_disable_upload=drive_disable_upload,
+        ),
+    )
+    connection_name = f"userapp_{app_id}"
+    conn = GuacamoleCrypto.build_rdp_connection(
+        name=connection_name,
+        hostname=template["hostname"],
+        port=int(template.get("port") or 3389),
+        username=template.get("rdp_username") or "",
+        password=template.get("rdp_password") or "",
+        domain=template.get("domain") or "",
+        security=template.get("security") or "nla",
+        ignore_cert=bool(template.get("ignore_cert", True)),
+        client_name=client_name,
+        remote_app=resolved.remote_app,
+        remote_app_dir=resolved.remote_app_dir,
+        remote_app_args=resolved.remote_app_args,
+        enable_drive=drive_enabled,
+        drive_name=drive_name,
+        drive_path=user_drive_path,
+        create_drive_path=drive_create,
+        disable_download=resolved.disable_download,
+        disable_upload=resolved.disable_upload,
+        color_depth=template.get("color_depth"),
+        disable_gfx=bool(template.get("disable_gfx", 1)),
+        resize_method=template.get("resize_method") or "display-update",
+        enable_wallpaper=bool(template.get("enable_wallpaper", 0)),
+        enable_font_smoothing=bool(template.get("enable_font_smoothing", 1)),
+        disable_copy=resolved.disable_copy,
+        disable_paste=resolved.disable_paste,
+        enable_audio=resolved.enable_audio,
+        enable_audio_input=resolved.enable_audio_input,
+        enable_printing=resolved.enable_printing,
+        timezone=template.get("timezone") or None,
+        keyboard_layout=template.get("keyboard_layout") or None,
+    )
+    return connection_name, conn, str(template["hostname"])
+
+
+def _append_published_win_exe_connections(user_id: int, connections: dict[str, Any]) -> None:
+    """将用户可见的已上架 win_exe 应用并入同一 Guacamole token，保证与商业软件双标签共存（P4）。"""
+    try:
+        rows = db.execute_query(
+            """
+            SELECT a.id, a.app_code, a.visibility, a.owner_user_id,
+                   u_owner.department AS owner_department,
+                   pv.version, pv.entry_file, pv.package_sha256, pv.form_config_json
+            FROM catalog_app a
+            JOIN catalog_app_version pv ON pv.id = a.published_version_id
+            LEFT JOIN portal_user u_owner ON u_owner.id = a.owner_user_id
+            WHERE a.runtime_kind = 'win_exe'
+              AND a.review_status = 'published'
+              AND a.is_active = 1
+              AND pv.entry_file IS NOT NULL
+            """,
+        ) or []
+        if not rows:
+            return
+        user_row = db.execute_query(
+            "SELECT is_admin, department FROM portal_user WHERE id = %(uid)s LIMIT 1",
+            {"uid": user_id},
+            fetch_one=True,
+        ) or {}
+        is_admin = bool(user_row.get("is_admin"))
+        user_dept = str(user_row.get("department") or "").strip()
+        rds_template = _resolve_userapp_rds_template()
+        if not rds_template:
+            return
+        for row in rows:
+            vis = str(row.get("visibility") or "public")
+            owner_id = int(row.get("owner_user_id") or 0)
+            if not is_admin and owner_id != user_id:
+                if vis == "private":
+                    continue
+                if vis == "department" and (not user_dept or user_dept != str(row.get("owner_department") or "").strip()):
+                    continue
+            import json
+            raw_cfg = row.get("form_config_json")
+            cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg else (raw_cfg if isinstance(raw_cfg, dict) else {})
+            try:
+                _, conn, _ = build_user_win_exe_connection(
+                    user_id=user_id,
+                    app_id=int(row["id"]),
+                    app_code=str(row["app_code"]),
+                    version=str(row["version"]),
+                    entry_file=str(row["entry_file"]),
+                    safe_args=str(cfg.get("safe_args_template") or ""),
+                    rds_template=rds_template,
+                )
+                connections.update(conn)
+            except Exception as exc:
+                logger.warning("跳过无效自研 win_exe 连接: app_id=%s reason=%s", row.get("id"), exc)
+    except Exception:
+        return
 
 
 def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, str]]:
@@ -210,6 +432,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
         except (VscodePolicyError, ValueError, TypeError, KeyError, UnicodeError) as exc:
             errors[connection_name] = str(exc)
             logger.warning("跳过无效受限连接: app_id=%s reason=%s", app.get("id"), exc)
+    _append_published_win_exe_connections(user_id, connections)
     return connections, errors
 
 

@@ -155,7 +155,8 @@ def test_zip_inspector_and_extract_decode_gbk_chinese_filenames(tmp_path: Path):
     zip_path.write_bytes(raw_zip)
 
     res = inspect_zip_archive(zip_path)
-    assert res["suggested_html"] == "汇总导航.html"
+    assert res["suggested_html"] == "__auto_hub__"
+    assert res["supports_auto_hub"] is True
     assert res["html_candidates"] == ["汇总导航.html", "工具一/入口.html", "工具二/计算器.html"]
 
     out_dir = tmp_path / "extracted"
@@ -164,3 +165,39 @@ def test_zip_inspector_and_extract_decode_gbk_chinese_filenames(tmp_path: Path):
         extracted = out_dir / name
         assert extracted.is_file(), f"Missing extracted file: {extracted}"
         assert name in extracted.read_text(encoding="utf-8")
+
+
+def test_zip_inspector_skips_git_extracts_titles_and_generates_hub(tmp_path: Path):
+    from backend.package_inspector import (
+        AUTO_HUB_SENTINEL,
+        generate_multi_tool_hub_html,
+        safe_extract_zip,
+    )
+
+    zip_path = tmp_path / "nested_tools.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("tools/.git/HEAD", b"ref: refs/heads/main\n")
+        zf.writestr("tools/_icon_gen.html", b"<html><body>gen</body></html>")
+        zf.writestr("tools/unit/index_old.html", b"<html><title>Old</title></html>")
+        zf.writestr("tools/bite/index.html", "<html><title>咬入条件计算器</title></html>".encode("utf-8"))
+        zf.writestr("tools/造渣/index.html", "<html><title>造渣计算器</title></html>".encode("utf-8"))
+
+    res = inspect_zip_archive(zip_path)
+    assert res["supports_auto_hub"] is True
+    assert res["real_html_count"] == 2
+    assert res["suggested_html"] == AUTO_HUB_SENTINEL
+    # 真实工具排在辅助/旧版文件之前
+    assert res["html_candidates"][:2] == ["tools/bite/index.html", "tools/造渣/index.html"]
+    assert res["html_entries"][0]["title"] == "咬入条件计算器"
+    assert res["html_entries"][-1]["is_utility"] is True
+
+    out_dir = tmp_path / "out"
+    safe_extract_zip(zip_path, out_dir)
+    assert not (out_dir / "tools" / ".git").exists()
+    assert (out_dir / "tools" / "bite" / "index.html").is_file()
+
+    hub = generate_multi_tool_hub_html("冶金计算工具集", res["html_entries"])
+    assert "咬入条件计算器" in hub
+    assert "造渣计算器" in hub
+    assert "_icon_gen.html" not in hub
+    assert "%E9%80%A0%E6%B8%A3" in hub

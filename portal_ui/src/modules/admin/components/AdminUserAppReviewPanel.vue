@@ -18,6 +18,14 @@
     </header>
 
     <div v-if="errorMessage" class="review-alert review-alert--error">{{ errorMessage }}</div>
+    <div v-if="issuedCreds" class="review-alert review-alert--creds" data-testid="admin-issued-sdk-creds">
+      <div>
+        <strong>已为「{{ issuedCreds.appName }}」签发 L2 SDK 凭证（client_secret 仅显示一次，请立即复制给接入方）</strong>
+        <code class="mono">client_id={{ issuedCreds.client_id }}</code>
+        <code class="mono">client_secret={{ issuedCreds.client_secret }}</code>
+      </div>
+      <button type="button" class="ui-btn" @click="issuedCreds = null">我已保存</button>
+    </div>
     <table class="review-table">
       <thead>
         <tr>
@@ -100,6 +108,7 @@ import type { UserAppRecord } from '@/modules/apps/types'
 const statusFilter = ref('pending_review')
 const items = ref<UserAppRecord[]>([])
 const errorMessage = ref('')
+const issuedCreds = ref<{ appName: string; client_id: string; client_secret: string } | null>(null)
 
 async function loadApps() {
   errorMessage.value = ''
@@ -113,7 +122,14 @@ async function loadApps() {
 
 async function handleApprove(appId: number, publishImmediately: boolean) {
   try {
-    await approveAdminUserApp(appId, publishImmediately)
+    const res = await approveAdminUserApp(appId, publishImmediately)
+    if (res.data?.sdk_credentials?.client_id && res.data?.sdk_credentials?.client_secret) {
+      issuedCreds.value = {
+        appName: res.data.app?.name || `App #${appId}`,
+        client_id: res.data.sdk_credentials.client_id,
+        client_secret: res.data.sdk_credentials.client_secret,
+      }
+    }
     pushToast({ title: '已通过审核并更新线上版本', tone: 'success' })
     await loadApps()
   } catch (error) {
@@ -194,6 +210,19 @@ onMounted(() => {
   border: 1px solid var(--portal-danger-border);
   background: var(--portal-danger-surface);
   color: var(--portal-danger);
+}
+
+.review-alert--creds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--portal-radius-sm);
+  border: 1px solid var(--portal-success-border);
+  background: var(--portal-success-surface);
+  color: var(--portal-ink);
 }
 
 .review-table {

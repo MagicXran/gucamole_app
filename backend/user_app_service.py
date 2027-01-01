@@ -11,8 +11,11 @@ from typing import Any, Callable
 
 from backend.domain_events import DomainError
 from backend.package_inspector import (
+    AUTO_HUB_FILENAME,
+    AUTO_HUB_SENTINEL,
     PackageInspectionError,
     compute_file_sha256,
+    generate_multi_tool_hub_html,
     inspect_elf_bytes,
     inspect_pe_file,
     inspect_tar_gz_archive,
@@ -97,7 +100,7 @@ def _validate_and_normalize_form_config(
     if runtime_kind == "static_h5":
         if not norm_entry_file:
             norm_entry_file = "index.html"
-        if not norm_entry_file.lower().endswith((".html", ".htm")):
+        if norm_entry_file != AUTO_HUB_SENTINEL and not norm_entry_file.lower().endswith((".html", ".htm")):
             raise DomainError(400, "invalid_entry_file", "纯前端页面包入口必须是 .html 或 .htm 文件")
         open_mode = str(cfg.get("open_mode") or "embedded")
         if open_mode not in {"embedded", "new_tab"}:
@@ -240,6 +243,9 @@ class UserAppService:
             "original_filename": original_filename,
             "runtime_kind": runtime_kind,
             "html_candidates": [],
+            "html_entries": [],
+            "real_html_count": 0,
+            "supports_auto_hub": False,
             "exe_candidates": [],
             "exec_candidates": [],
             "suggested_entry": "",
@@ -252,6 +258,9 @@ class UserAppService:
                     raise PackageInspectionError("纯前端 H5 应用请上传 .zip 压缩包")
                 zip_info = inspect_zip_archive(file_path)
                 inspection["html_candidates"] = zip_info["html_candidates"]
+                inspection["html_entries"] = zip_info["html_entries"]
+                inspection["real_html_count"] = zip_info["real_html_count"]
+                inspection["supports_auto_hub"] = zip_info["supports_auto_hub"]
                 inspection["suggested_entry"] = zip_info["suggested_html"]
                 if not zip_info["html_candidates"]:
                     raise PackageInspectionError("压缩包内未检测到任何 .html 入口文件")
@@ -346,12 +355,13 @@ class UserAppService:
         *,
         staged_token: str | None,
         app_code: str,
+        app_name: str,
         version: str,
         runtime_kind: str,
         entry_file: str,
-    ) -> tuple[str | None, str | None, int | None]:
+    ) -> tuple[str | None, str | None, int | None, str]:
         if not staged_token:
-            return None, None, None
+            return None, None, None, entry_file
         clean_token = str(staged_token).strip()
         if not clean_token.isalnum():
             raise DomainError(400, "invalid_upload_token", "上传暂存令牌非法")
@@ -370,8 +380,14 @@ class UserAppService:
             shutil.rmtree(target_dir)
         target_dir.mkdir(parents=True, exist_ok=True)
 
+        resolved_entry = entry_file
         if runtime_kind == "static_h5" and staged_file.suffix.lower() == ".zip":
+            zip_info = inspect_zip_archive(staged_file) if entry_file == AUTO_HUB_SENTINEL else None
             safe_extract_zip(staged_file, target_dir)
+            if entry_file == AUTO_HUB_SENTINEL and zip_info is not None:
+                hub_html = generate_multi_tool_hub_html(app_name, zip_info["html_entries"])
+                (target_dir / AUTO_HUB_FILENAME).write_text(hub_html, encoding="utf-8")
+                resolved_entry = AUTO_HUB_FILENAME
         elif runtime_kind == "win_exe" and staged_file.suffix.lower() == ".zip":
             safe_extract_zip(staged_file, target_dir)
         else:
@@ -387,7 +403,7 @@ class UserAppService:
             staged_file.unlink(missing_ok=True)
         except OSError:
             pass
-        return target_rel, sha256, size_bytes
+        return target_rel, sha256, size_bytes, resolved_entry
 
     def check_duplicate_name(self, name: str, business_category: str, exclude_app_id: int | None = None) -> dict[str, Any]:
         policies = self._policy_service.get_policies()
@@ -412,6 +428,8 @@ class UserAppService:
         integration_tier = str(payload.get("integration_tier") or "tier1_launch").strip()
         if integration_tier not in {"tier1_launch", "tier2_sdk"}:
             raise DomainError(400, "invalid_integration_tier", "接入层级必须是 tier1_launch 或 tier2_sdk")
+        if category == "compute_tool" and integration_tier != "tier1_launch":
+            raise DomainError(400, "compute_tool_l1_only", "仿真计算工具仅支持 L1 轻量打开，不涉及 L2 SDK 深度接入")
         _validate_runtime_combination(category, runtime_kind)
 
         name = str(payload.get("name") or "").strip()
@@ -446,9 +464,10 @@ class UserAppService:
         package_size_bytes = payload.get("package_size_bytes")
         staged_token = payload.get("staged_upload_token")
         if staged_token:
-            package_rel_path, package_sha256, package_size_bytes = self._promote_staged_package(
+            package_rel_path, package_sha256, package_size_bytes, entry_file = self._promote_staged_package(
                 staged_token=staged_token,
                 app_code=app_code,
+                app_name=name,
                 version=version,
                 runtime_kind=runtime_kind,
                 entry_file=entry_file,
@@ -543,9 +562,13 @@ class UserAppService:
         except PackageInspectionError as exc:
             raise DomainError(400, "invalid_version", str(exc)) from exc
 
+        next_tier = str(payload.get("integration_tier") or app_row["integration_tier"])
+        if str(app_row["business_category"]) == "compute_tool" and next_tier != "tier1_launch":
+            raise DomainError(400, "compute_tool_l1_only", "仿真计算工具仅支持 L1 轻量打开，不涉及 L2 SDK 深度接入")
+
         entry_file, norm_entry_url, norm_form_cfg = _validate_and_normalize_form_config(
             runtime_kind=str(app_row["runtime_kind"]),
-            integration_tier=str(payload.get("integration_tier") or app_row["integration_tier"]),
+            integration_tier=next_tier,
             entry_file=str(payload.get("entry_file") if payload.get("entry_file") is not None else (version_row.get("entry_file") or "")),
             entry_url=str(payload.get("entry_url") if payload.get("entry_url") is not None else (version_row.get("normalized_entry_url") or "")),
             raw_config=payload.get("form_config") if payload.get("form_config") is not None else (version_row.get("form_config_json") or {}),
@@ -555,9 +578,10 @@ class UserAppService:
         package_size_bytes = version_row.get("package_size_bytes")
         staged_token = payload.get("staged_upload_token")
         if staged_token:
-            package_rel_path, package_sha256, package_size_bytes = self._promote_staged_package(
+            package_rel_path, package_sha256, package_size_bytes, entry_file = self._promote_staged_package(
                 staged_token=staged_token,
                 app_code=str(app_row["app_code"]),
+                app_name=next_name,
                 version=next_version,
                 runtime_kind=str(app_row["runtime_kind"]),
                 entry_file=entry_file,

@@ -34,8 +34,34 @@
 
     <div v-if="errorMessage" class="app-host__error" role="alert">{{ errorMessage }}</div>
     <div v-else class="app-host__stage" :class="{ 'app-host__stage--with-drawer': drawerOpen }">
+      <div
+        v-if="launchCtx?.runtime_kind === 'win_exe'"
+        class="app-host__external"
+        data-testid="win-exe-monitor-card"
+      >
+        <h2>{{ launchCtx.app_name }}（Windows 远程执行宿主）</h2>
+        <p>本应用经 Guacamole RemoteApp（<code>||portal-userapp-runner</code>）在独立窗口运行，右侧实时同步任务进度、日志、产物与取消信号。</p>
+        <button type="button" class="ui-btn ui-btn--primary" @click="relaunchWinExe">启动 / 重新打开远程窗口</button>
+      </div>
+      <div
+        v-else-if="launchCtx?.open_mode === 'new_tab' && launchCtx?.launch_url"
+        class="app-host__external"
+        data-testid="external-new-tab-card"
+      >
+        <h2>{{ launchCtx.app_name }}（独立新标签页运行）</h2>
+        <p>该应用配置为独立新标签页打开，避免第三方站点禁止 iframe 嵌套；点击下方按钮携带免登码直接跳转，右侧保持实时任务监控。</p>
+        <a
+          class="ui-btn ui-btn--primary"
+          :href="launchCtx.launch_url"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="external-open-link"
+        >
+          立即在新标签页打开应用
+        </a>
+      </div>
       <iframe
-        v-if="launchCtx?.launch_url"
+        v-else-if="launchCtx?.launch_url"
         ref="frameRef"
         class="app-host__frame"
         :src="launchCtx.launch_url"
@@ -104,6 +130,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import { launchUserApp } from '@/modules/apps/services/api/userApps'
 import http from '@/services/http'
 
 const SDK_CHANNEL = 'nercar-app-sdk-v1'
@@ -139,6 +166,13 @@ const errorMessage = ref('')
 const drawerOpen = ref(false)
 const tasks = ref<TaskRow[]>([])
 const activeDetail = ref<TaskDetail | null>(null)
+let taskPollTimer: ReturnType<typeof setInterval> | null = null
+
+async function relaunchWinExe() {
+  const res = await launchUserApp(appId)
+  window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+  await loadTasks()
+}
 
 function formatLogs(logs: TaskDetail['logs']) {
   if (!logs || logs.length === 0) return '暂无日志'
@@ -229,6 +263,12 @@ onMounted(async () => {
     if (res.data.integration_tier === 'tier2_sdk') {
       drawerOpen.value = true
       await loadTasks()
+      taskPollTimer = setInterval(() => {
+        void loadTasks()
+        if (activeDetail.value?.task_id) {
+          void openTaskDetail(activeDetail.value.task_id)
+        }
+      }, 3000)
     }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '无法获取应用启动上下文'
@@ -237,6 +277,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleBridgeMessage)
+  if (taskPollTimer) {
+    clearInterval(taskPollTimer)
+    taskPollTimer = null
+  }
 })
 </script>
 
@@ -293,6 +337,30 @@ onBeforeUnmount(() => {
   border: 1px solid var(--portal-border);
   border-radius: var(--portal-radius-md);
   background: #fff;
+}
+
+.app-host__external {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 12px;
+  min-height: 420px;
+  padding: 28px 32px;
+  border: 1px dashed var(--portal-border-strong);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+}
+
+.app-host__external h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.app-host__external p {
+  margin: 0;
+  max-width: 620px;
+  font-size: 13.5px;
+  color: var(--portal-muted);
 }
 
 .task-drawer {

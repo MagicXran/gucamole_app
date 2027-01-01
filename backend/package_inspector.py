@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
 import ipaddress
 import os
 import re
@@ -13,12 +14,22 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 MAX_SVG_BYTES = 512 * 1024
 MAX_ARCHIVE_ENTRIES = 5000
 MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 HASH_CHUNK_BYTES = 1024 * 1024
+AUTO_HUB_SENTINEL = "__auto_hub__"
+AUTO_HUB_FILENAME = "_portal_hub.html"
+
+IGNORED_ARCHIVE_PARTS = frozenset({".git", "__MACOSX", "node_modules", ".svn", ".hg"})
+IGNORED_ARCHIVE_BASENAMES = frozenset({".DS_Store", "Thumbs.db"})
+HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+UTILITY_HTML_RE = re.compile(
+    r"(^_|_old\.html?$|_bak\.html?$|backup\.html?$|icon_gen\.html?$|test[^/]*\.html?$)",
+    re.IGNORECASE,
+)
 
 APP_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$")
@@ -134,19 +145,177 @@ def _decode_zip_filename(info: zipfile.ZipInfo) -> str:
     return info.filename
 
 
+def _is_ignored_archive_path(pure: PurePosixPath) -> bool:
+    if not pure.parts:
+        return True
+    if any(part in IGNORED_ARCHIVE_PARTS for part in pure.parts):
+        return True
+    if pure.name in IGNORED_ARCHIVE_BASENAMES:
+        return True
+    return False
+
+
+def _is_utility_html(rel_path: str) -> bool:
+    pure = PurePosixPath(rel_path)
+    if any(part.lower() in {"tests", "test", "__tests__", "docs", "doc", "examples"} for part in pure.parts[:-1]):
+        return True
+    return bool(UTILITY_HTML_RE.search(pure.name))
+
+
+def _extract_html_title(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> str:
+    try:
+        with zf.open(info, "r") as handle:
+            head = handle.read(8192)
+    except Exception:
+        return ""
+    for encoding in ("utf-8", "gb18030"):
+        try:
+            text = head.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            text = ""
+    if not text:
+        text = head.decode("utf-8", errors="ignore")
+    match = HTML_TITLE_RE.search(text)
+    if not match:
+        return ""
+    return " ".join(html_lib.unescape(match.group(1)).split())[:120]
+
+
+def generate_multi_tool_hub_html(app_name: str, html_entries: list[dict[str, Any]]) -> str:
+    """为包含多个子 HTML 的工具集压缩包生成零外链、兼容严苛 CSP 的聚合导航页。"""
+    usable = [e for e in html_entries if not e.get("is_utility")] or list(html_entries)
+    safe_app_name = html_lib.escape(app_name or "仿真计算工具集")
+    cards: list[str] = []
+    for idx, entry in enumerate(usable):
+        rel_path = str(entry.get("path") or "").lstrip("/")
+        if not rel_path:
+            continue
+        title = str(entry.get("title") or "").strip() or PurePosixPath(rel_path).parent.name or PurePosixPath(rel_path).stem
+        encoded_href = "/".join(quote(seg, safe="") for seg in rel_path.split("/") if seg)
+        safe_title = html_lib.escape(title)
+        safe_path = html_lib.escape(rel_path)
+        safe_href = html_lib.escape(encoded_href, quote=True)
+        cards.append(
+            f'<button type="button" class="tool-card" data-idx="{idx}" data-href="{safe_href}" '
+            f'data-title="{safe_title}" data-search="{html_lib.escape((title + " " + rel_path).lower(), quote=True)}">'
+            f'<span class="tool-card__title">{safe_title}</span>'
+            f'<span class="tool-card__path">{safe_path}</span>'
+            f"</button>"
+        )
+    cards_html = "\n".join(cards)
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{safe_app_name}</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; background: #f4f7fb; color: #0f172a; }}
+    .hub {{ max-width: 1240px; margin: 0 auto; padding: 20px 24px 32px; }}
+    .hub__head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }}
+    .hub__head h1 {{ margin: 0; font-size: 20px; }}
+    .hub__head p {{ margin: 4px 0 0; font-size: 13px; color: #475569; }}
+    .hub__search {{ min-width: 260px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }}
+    .hub__grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }}
+    .tool-card {{ display: grid; gap: 6px; padding: 14px 16px; border: 1px solid #dbe4f0; border-radius: 10px; background: #fff; text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }}
+    .tool-card:hover {{ border-color: #0284c7; box-shadow: 0 6px 18px rgba(2, 132, 199, .12); transform: translateY(-1px); }}
+    .tool-card__title {{ font-size: 15px; font-weight: 700; color: #0f172a; }}
+    .tool-card__path {{ font-size: 11.5px; color: #64748b; word-break: break-all; font-family: Consolas, monospace; }}
+    .runner {{ display: none; height: 100vh; grid-template-rows: auto minmax(0, 1fr); }}
+    .runner--active {{ display: grid; }}
+    .runner__bar {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #dbe4f0; }}
+    .runner__left {{ display: flex; align-items: center; gap: 10px; }}
+    .btn {{ padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #0f172a; font-size: 13px; cursor: pointer; text-decoration: none; }}
+    .btn:hover {{ border-color: #0284c7; color: #0369a1; }}
+    .runner__frame {{ width: 100%; height: 100%; border: 0; background: #fff; }}
+  </style>
+</head>
+<body>
+  <main id="hub-view" class="hub">
+    <header class="hub__head">
+      <div>
+        <h1>{safe_app_name}</h1>
+        <p>共聚合 <strong id="hub-count">{len(cards)}</strong> 个计算工具，点击任意卡片即刻运行。</p>
+      </div>
+      <input id="hub-search" class="hub__search" type="search" placeholder="搜索工具名称或路径..." aria-label="搜索工具" />
+    </header>
+    <section id="hub-grid" class="hub__grid">
+{cards_html}
+    </section>
+  </main>
+  <section id="runner-view" class="runner">
+    <header class="runner__bar">
+      <div class="runner__left">
+        <button id="runner-back" type="button" class="btn">← 返回全部工具</button>
+        <strong id="runner-title"></strong>
+      </div>
+      <a id="runner-open-tab" class="btn" href="#" target="_blank" rel="noopener noreferrer">新标签打开</a>
+    </header>
+    <iframe id="runner-frame" class="runner__frame" title="计算工具视图"></iframe>
+  </section>
+  <script>
+    (function () {{
+      var hubView = document.getElementById('hub-view');
+      var runnerView = document.getElementById('runner-view');
+      var runnerFrame = document.getElementById('runner-frame');
+      var runnerTitle = document.getElementById('runner-title');
+      var runnerOpenTab = document.getElementById('runner-open-tab');
+      var searchInput = document.getElementById('hub-search');
+      var countEl = document.getElementById('hub-count');
+      var cards = Array.prototype.slice.call(document.querySelectorAll('.tool-card'));
+
+      function openTool(card) {{
+        var href = card.getAttribute('data-href') || '';
+        var title = card.getAttribute('data-title') || href;
+        runnerTitle.textContent = title;
+        runnerOpenTab.setAttribute('href', href);
+        runnerFrame.setAttribute('src', href);
+        hubView.style.display = 'none';
+        runnerView.classList.add('runner--active');
+      }}
+
+      cards.forEach(function (card) {{
+        card.addEventListener('click', function () {{ openTool(card); }});
+      }});
+
+      document.getElementById('runner-back').addEventListener('click', function () {{
+        runnerFrame.setAttribute('src', 'about:blank');
+        runnerView.classList.remove('runner--active');
+        hubView.style.display = '';
+      }});
+
+      searchInput.addEventListener('input', function () {{
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var visible = 0;
+        cards.forEach(function (card) {{
+          var matched = !q || (card.getAttribute('data-search') || '').indexOf(q) >= 0;
+          card.style.display = matched ? '' : 'none';
+          if (matched) visible += 1;
+        }});
+        countEl.textContent = String(visible);
+      }});
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+
 def inspect_zip_archive(
     zip_path: Path,
     *,
     max_entries: int = MAX_ARCHIVE_ENTRIES,
     max_uncompressed_bytes: int = MAX_UNCOMPRESSED_BYTES,
 ) -> dict[str, Any]:
-    """流式读取 ZIP 中央目录树，不解压文件内容进内存。"""
+    """流式读取 ZIP 中央目录树，跳过 .git/__MACOSX 等冗余目录并提取 HTML 标题。"""
     if not zipfile.is_zipfile(zip_path):
         raise PackageInspectionError("上传文件不是有效的 ZIP 压缩包")
 
     total_entries = 0
     total_size = 0
-    html_candidates: list[str] = []
+    html_entries: list[dict[str, Any]] = []
     exe_candidates: list[str] = []
     has_root_index = False
 
@@ -163,6 +332,8 @@ def inspect_zip_archive(
                 raise PackageInspectionError(f"压缩包不允许包含符号链接: {member_name}")
 
             pure = _validate_archive_member_path(member_name)
+            if _is_ignored_archive_path(pure):
+                continue
             if info.is_dir():
                 continue
 
@@ -173,21 +344,57 @@ def inspect_zip_archive(
             rel = pure.as_posix()
             lower = rel.lower()
             if lower.endswith((".html", ".htm")):
-                html_candidates.append(rel)
+                title = _extract_html_title(zf, info)
+                is_utility = _is_utility_html(rel)
+                html_entries.append({
+                    "path": rel,
+                    "title": title,
+                    "is_utility": is_utility,
+                })
                 if lower == "index.html":
                     has_root_index = True
             if lower.endswith(".exe"):
                 exe_candidates.append(rel)
 
-    html_candidates.sort(key=lambda p: (p.count("/"), p.lower() != "index.html", p.lower()))
+    def _html_sort_key(item: dict[str, Any]):
+        rel = str(item["path"])
+        low = rel.lower()
+        name_low = PurePosixPath(rel).name.lower()
+        return (
+            bool(item["is_utility"]),
+            low != "index.html",
+            name_low != "index.html",
+            rel.count("/"),
+            low,
+        )
+
+    html_entries.sort(key=_html_sort_key)
+    html_candidates = [str(item["path"]) for item in html_entries]
+    real_html_entries = [item for item in html_entries if not item["is_utility"]]
+    supports_auto_hub = len(real_html_entries) >= 2 and not has_root_index
+
+    if has_root_index:
+        suggested_html = "index.html"
+    elif supports_auto_hub:
+        suggested_html = AUTO_HUB_SENTINEL
+    elif real_html_entries:
+        suggested_html = str(real_html_entries[0]["path"])
+    elif html_candidates:
+        suggested_html = html_candidates[0]
+    else:
+        suggested_html = ""
+
     exe_candidates.sort(key=lambda p: (p.count("/"), p.lower()))
     return {
         "archive_kind": "zip",
         "entry_count": total_entries,
         "uncompressed_bytes": total_size,
         "html_candidates": html_candidates,
+        "html_entries": html_entries,
+        "real_html_count": len(real_html_entries),
+        "supports_auto_hub": supports_auto_hub,
         "exe_candidates": exe_candidates,
-        "suggested_html": "index.html" if has_root_index else (html_candidates[0] if html_candidates else ""),
+        "suggested_html": suggested_html,
         "suggested_exe": exe_candidates[0] if exe_candidates else "",
     }
 
@@ -202,7 +409,7 @@ def safe_extract_zip(zip_path: Path, target_dir: Path) -> None:
             if unix_mode == 0o120000:
                 raise PackageInspectionError(f"压缩包不允许包含符号链接: {member_name}")
             pure = _validate_archive_member_path(member_name)
-            if not pure.parts:
+            if _is_ignored_archive_path(pure):
                 continue
             dest = (target_root / Path(*pure.parts)).resolve()
             if dest != target_root and not str(dest).startswith(str(target_root) + os.sep):

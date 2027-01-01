@@ -58,7 +58,6 @@ import { onMounted, ref } from 'vue'
 import VscodePolicyFormDialog from '@/modules/admin/components/VscodePolicyFormDialog.vue'
 import { useAdminVscodePoliciesStore } from '@/modules/admin/stores/vscodePolicies'
 import type { VscodeControlProfile, VscodeControlProfilePayload } from '@/modules/admin/types/vscodePolicies'
-import '@/modules/admin/views/admin-ops.css'
 
 const store = useAdminVscodePoliciesStore()
 const dialogOpen = ref(false)

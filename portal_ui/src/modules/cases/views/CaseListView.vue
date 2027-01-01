@@ -131,6 +131,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import UiDialog from '@/components/ui/UiDialog.vue'
+import { pushToast } from '@/composables/useToast'
 import { publishCaseFromWorkspace } from '@/modules/cases/services/api/cases'
 import { useCasesStore } from '@/modules/cases/stores/cases'
 
@@ -163,11 +164,17 @@ async function handlePublish() {
       source_path: publishForm.source_path,
       summary: publishForm.summary,
     })
+    const publishedTitle = publishForm.title
     publishForm.title = ''
     publishForm.source_path = ''
     publishForm.summary = ''
     publishDialogOpen.value = false
     await casesStore.loadList(true)
+    pushToast({
+      title: '算例发布成功',
+      detail: `「${publishedTitle}」已发布至公共算例库`,
+      tone: 'success',
+    })
   } catch (error) {
     publishError.value = error instanceof Error ? error.message : '算例发布失败'
   } finally {

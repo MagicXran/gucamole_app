@@ -31,7 +31,7 @@ export const useBookingsStore = defineStore('my-bookings', () => {
 
     try {
       const response = await listBookings(params)
-      bookings.value = response.data
+      bookings.value = Array.isArray(response.data) ? response.data : []
     } catch (error) {
       bookings.value = []
       errorMessage.value = resolveErrorMessage(error, '加载预约失败')

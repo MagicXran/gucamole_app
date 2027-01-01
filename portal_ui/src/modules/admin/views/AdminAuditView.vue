@@ -135,7 +135,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-audit__filters,
 .admin-audit__pagination {

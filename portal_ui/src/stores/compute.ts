@@ -47,7 +47,7 @@ export const useComputeStore = defineStore('compute', () => {
 
     try {
       const response = await listRemoteApps()
-      apps.value = response.data
+      apps.value = Array.isArray(response.data) ? response.data : []
       errorMessage.value = ''
       refreshErrorMessage.value = ''
     } catch (error) {

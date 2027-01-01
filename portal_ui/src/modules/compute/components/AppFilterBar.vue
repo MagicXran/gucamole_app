@@ -1,10 +1,11 @@
 <template>
   <label class="filter-bar">
-    <span>搜索</span>
+    <span class="filter-bar__label">搜索</span>
     <input
       :value="modelValue"
       type="search"
-      placeholder="按名称搜索"
+      class="filter-bar__input"
+      placeholder="按软件名称快速筛选..."
       @input="$emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     />
   </label>
@@ -22,28 +23,37 @@ defineEmits<{
 
 <style scoped>
 .filter-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  margin: 18px 0;
-  color: var(--portal-color-body);
-  font-size: 14px;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  color: var(--portal-muted);
+  font-size: 13px;
 }
 
-input {
-  width: min(360px, 100%);
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--portal-color-surface-soft);
-  color: var(--portal-color-ink);
-  transition: border-color 0.2s ease, background 0.2s ease;
+.filter-bar__label {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-weight: 600;
 }
 
-input:focus {
+.filter-bar__input {
+  width: min(320px, 100%);
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+  color: var(--portal-ink);
+  font-size: 13px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.filter-bar__input:focus {
   outline: none;
-  border-color: rgba(0, 82, 255, 0.22);
-  background: var(--portal-color-surface);
+  border-color: var(--portal-primary);
+  background: var(--portal-surface);
+  box-shadow: 0 0 0 3px var(--portal-primary-soft);
 }
 </style>

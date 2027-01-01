@@ -26,6 +26,25 @@
       </div>
     </header>
 
+    <div class="compute-hub__kpi-strip ui-tabular" aria-label="仿真资源概览" data-testid="compute-kpi-strip">
+      <div class="compute-kpi">
+        <span class="compute-kpi__label">授权仿真应用</span>
+        <strong class="compute-kpi__value">{{ computeStore.apps.length }}</strong>
+      </div>
+      <div class="compute-kpi">
+        <span class="compute-kpi__label">立即可用</span>
+        <strong class="compute-kpi__value compute-kpi__value--success">{{ readyAppsCount }}</strong>
+      </div>
+      <div class="compute-kpi">
+        <span class="compute-kpi__label">我的运行中会话</span>
+        <strong class="compute-kpi__value compute-kpi__value--primary">{{ mySessions.length }}</strong>
+      </div>
+      <div class="compute-kpi">
+        <span class="compute-kpi__label">全站当前排队</span>
+        <strong class="compute-kpi__value">{{ totalQueuedCount }}</strong>
+      </div>
+    </div>
+
     <section
       v-if="mySessions.length > 0"
       class="compute-hub__sessions"
@@ -68,6 +87,9 @@
         v-for="app in visibleApps"
         :key="app.capacity_pool_id ?? app.pool_id ?? app.runtime_id ?? app.id"
         :app="app"
+        :show-pin="true"
+        :pinned="pinnedIds.has(app.id)"
+        @toggle-pin="togglePin"
       />
     </div>
   </section>
@@ -79,6 +101,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.vue'
 import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import { pushToast } from '@/composables/useToast'
 import AppCard from '@/modules/compute/components/AppCard.vue'
 import AppFilterBar from '@/modules/compute/components/AppFilterBar.vue'
 import { useComputeAutoRefresh } from '@/modules/compute/composables/useComputeAutoRefresh'
@@ -91,9 +114,47 @@ const router = useRouter()
 const computeStore = useComputeStore()
 const { openGuide } = useOnboardingGuide()
 
+const PINNED_STORAGE_KEY = 'nercar_portal_pinned_apps_v1'
+
+function loadPinnedIds(): Set<number> {
+  try {
+    const raw = window.localStorage.getItem(PINNED_STORAGE_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))
+  } catch {
+    return new Set()
+  }
+}
+
 const copiedUnc = ref(false)
 const mySessions = ref<MyActiveSessionItem[]>([])
+const pinnedIds = ref<Set<number>>(loadPinnedIds())
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+function togglePin(appId: number) {
+  const next = new Set(pinnedIds.value)
+  const app = computeStore.apps.find((item) => item.id === appId)
+  if (next.has(appId)) {
+    next.delete(appId)
+    pushToast({ title: `已取消置顶「${app?.name || `应用 #${appId}`}」`, tone: 'info', durationMs: 2600 })
+  } else {
+    next.add(appId)
+    pushToast({ title: `已置顶收藏「${app?.name || `应用 #${appId}`}」`, tone: 'success', durationMs: 2600 })
+  }
+  pinnedIds.value = next
+  try {
+    window.localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify([...next]))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const readyAppsCount = computed(() => computeStore.apps.filter((app) => app.has_capacity).length)
+const totalQueuedCount = computed(() =>
+  computeStore.apps.reduce((sum, app) => sum + Number(app.queued_count || 0), 0),
+)
 
 function resolveInitialCategory(): string {
   const queryKind = typeof route.query.kind === 'string' ? route.query.kind : ''
@@ -107,8 +168,12 @@ const activeCategory = ref<string>(resolveInitialCategory())
 
 const categoryTabs = computed<TabItem[]>(() => {
   const all = computeStore.filteredApps
-  return [
-    { value: 'all', label: '全部应用', count: all.length },
+  const pinnedCount = all.filter((app) => pinnedIds.value.has(app.id)).length
+  const tabs: TabItem[] = [{ value: 'all', label: '全部应用', count: all.length }]
+  if (pinnedCount > 0) {
+    tabs.push({ value: 'pinned', label: '★ 常用收藏', count: pinnedCount })
+  }
+  tabs.push(
     {
       value: 'commercial_software',
       label: '商业软件',
@@ -124,16 +189,21 @@ const categoryTabs = computed<TabItem[]>(() => {
       label: '计算工具',
       count: all.filter((app) => app.app_kind === 'compute_tool').length,
     },
-  ]
+  )
+  return tabs
 })
 
 const visibleApps = computed(() => {
   const all = computeStore.filteredApps
-  if (activeCategory.value === 'all') return all
-  if (activeCategory.value === 'commercial_software') {
-    return all.filter((app) => !app.app_kind || app.app_kind === 'commercial_software')
+  let filtered = all
+  if (activeCategory.value === 'pinned') {
+    filtered = all.filter((app) => pinnedIds.value.has(app.id))
+  } else if (activeCategory.value === 'commercial_software') {
+    filtered = all.filter((app) => !app.app_kind || app.app_kind === 'commercial_software')
+  } else if (activeCategory.value !== 'all') {
+    filtered = all.filter((app) => app.app_kind === activeCategory.value)
   }
-  return all.filter((app) => app.app_kind === activeCategory.value)
+  return [...filtered].sort((a, b) => Number(pinnedIds.value.has(b.id)) - Number(pinnedIds.value.has(a.id)))
 })
 
 watch(activeCategory, (nextKind) => {
@@ -160,6 +230,12 @@ async function handleCopyUnc() {
   const ok = await copyRemoteUserSpaceUnc()
   if (ok) {
     copiedUnc.value = true
+    pushToast({
+      title: '已复制共享盘路径',
+      detail: '可在 Fluent / FreeCAD 等对话框地址栏直接粘贴 \\\\tsclient\\UserSpace',
+      tone: 'success',
+      durationMs: 3200,
+    })
     if (copyTimer) clearTimeout(copyTimer)
     copyTimer = setTimeout(() => {
       copiedUnc.value = false
@@ -226,6 +302,47 @@ h1 {
   border-color: var(--portal-success-border);
   background: var(--portal-success-surface);
   color: var(--portal-success);
+}
+
+.compute-hub__kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.compute-kpi {
+  display: grid;
+  gap: 3px;
+  padding: 11px 14px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-border);
+  background: var(--portal-surface-subtle);
+}
+
+.compute-kpi__label {
+  font-size: 11.5px;
+  color: var(--portal-muted);
+}
+
+.compute-kpi__value {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--portal-ink);
+}
+
+.compute-kpi__value--success {
+  color: var(--portal-success);
+}
+
+.compute-kpi__value--primary {
+  color: var(--portal-primary);
+}
+
+@container (max-width: 680px) {
+  .compute-hub__kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .compute-hub__sessions {

@@ -70,6 +70,21 @@
       </div>
     </div>
 
+    <div class="booking-metrics ui-tabular" aria-label="预约排班概览" data-testid="booking-metrics">
+      <div class="booking-metric">
+        <span>当前窗口总预约</span>
+        <strong>{{ windowBookingsCount }}</strong>
+      </div>
+      <div class="booking-metric booking-metric--mine">
+        <span>我的预约</span>
+        <strong>{{ myWindowBookingsCount }}</strong>
+      </div>
+      <div class="booking-metric">
+        <span>他人预约</span>
+        <strong>{{ otherWindowBookingsCount }}</strong>
+      </div>
+    </div>
+
     <p v-if="bookingsStore.errorMessage" class="booking-view__error" role="alert">
       {{ bookingsStore.errorMessage }}
     </p>
@@ -83,8 +98,12 @@
           v-for="hour in CALENDAR_HOURS"
           :key="hour"
           class="calendar-day__row"
+          :class="{ 'calendar-day__row--now': isCurrentHourRow(calendarWindow.days[0], hour) }"
         >
-          <div class="calendar-day__hour ui-tabular">{{ formatHour(hour) }}</div>
+          <div class="calendar-day__hour ui-tabular">
+            <span>{{ formatHour(hour) }}</span>
+            <span v-if="isCurrentHourRow(calendarWindow.days[0], hour)" class="calendar-day__now-pill">现在</span>
+          </div>
           <div
             class="calendar-day__slot"
             :data-testid="`day-slot-${hour}`"
@@ -311,6 +330,15 @@
       <template #footer>
         <button type="button" class="ui-btn" @click="selectedBooking = null">关闭详情</button>
         <button
+          v-if="selectedBooking"
+          type="button"
+          class="ui-btn"
+          data-testid="booking-export-ics"
+          @click="handleExportIcs(selectedBooking)"
+        >
+          导出 .ics 日历
+        </button>
+        <button
           v-if="selectedBooking && selectedBooking.status === 'active' && canCancel(selectedBooking)"
           type="button"
           class="ui-btn ui-btn--danger"
@@ -342,13 +370,16 @@ import { computed, onMounted, ref } from 'vue'
 
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import { pushToast } from '@/composables/useToast'
 import BookingFormDialog from '@/modules/my/components/BookingFormDialog.vue'
 import { useBookingsStore } from '@/modules/my/stores/bookings'
 import type { BookingCalendarViewMode, BookingCreatePayload, BookingRecord } from '@/modules/my/types/bookings'
 import {
   bookingsForDay,
   bookingsForHourSlot,
+  bookingsOverlappingRange,
   CALENDAR_HOURS,
+  downloadBookingIcs,
   formatDateKey,
   formatDateTimeLocal,
   formatTimeRange,
@@ -413,6 +444,13 @@ const filteredBookings = computed(() =>
   }),
 )
 
+const windowScopedBookings = computed(() =>
+  bookingsOverlappingRange(filteredBookings.value, calendarWindow.value.start, calendarWindow.value.end),
+)
+const windowBookingsCount = computed(() => windowScopedBookings.value.length)
+const myWindowBookingsCount = computed(() => windowScopedBookings.value.filter((item) => mineFlag(item)).length)
+const otherWindowBookingsCount = computed(() => windowBookingsCount.value - myWindowBookingsCount.value)
+
 function mineFlag(booking: BookingRecord): boolean {
   return isBookingMine(booking, currentUserId.value)
 }
@@ -440,6 +478,21 @@ function formatHour(hour: number): string {
 
 function isToday(day: Date): boolean {
   return formatDateKey(day) === formatDateKey(new Date())
+}
+
+function isCurrentHourRow(day: Date, hour: number): boolean {
+  const now = new Date()
+  return formatDateKey(day) === formatDateKey(now) && now.getHours() === hour
+}
+
+function handleExportIcs(booking: BookingRecord) {
+  downloadBookingIcs(booking)
+  pushToast({
+    title: '已导出日历文件 (.ics)',
+    detail: `${booking.app_name}，可直接导入 Outlook 或系统日历`,
+    tone: 'success',
+    durationMs: 3200,
+  })
 }
 
 function setViewMode(mode: BookingCalendarViewMode) {
@@ -478,6 +531,11 @@ async function handleCreate(payload: BookingCreatePayload) {
   if (booking) {
     selectedBooking.value = booking
     dialogOpen.value = false
+    pushToast({
+      title: '预约登记成功',
+      detail: `${booking.app_name}（${formatTimeRange(booking)}）`,
+      tone: 'success',
+    })
   }
 }
 
@@ -485,6 +543,13 @@ async function handleCancel(bookingId: number) {
   const booking = await bookingsStore.cancelBooking(bookingId)
   if (booking && selectedBooking.value?.id === booking.id) {
     selectedBooking.value = booking
+  }
+  if (booking) {
+    pushToast({
+      title: '已取消预约',
+      detail: booking.app_name,
+      tone: 'info',
+    })
   }
 }
 
@@ -515,6 +580,60 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px;
+}
+
+.booking-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.booking-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--portal-radius-md);
+  border: 1px solid var(--portal-border);
+  background: var(--portal-surface-subtle);
+}
+
+.booking-metric span {
+  font-size: 12px;
+  color: var(--portal-muted);
+}
+
+.booking-metric strong {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--portal-ink);
+}
+
+.booking-metric--mine {
+  border-color: var(--portal-primary-border);
+  background: var(--portal-primary-soft);
+}
+
+.booking-metric--mine strong {
+  color: var(--portal-primary-strong);
+}
+
+.calendar-day__row--now {
+  background: color-mix(in oklab, var(--portal-primary) 5%, white);
+  box-shadow: inset 3px 0 0 var(--portal-primary);
+}
+
+.calendar-day__now-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--portal-primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
 }
 
 .booking-view__header h1 {

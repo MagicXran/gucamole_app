@@ -1,7 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router'
 
-import CommercialSoftwareView from './views/CommercialSoftwareView.vue'
 import AppDetailView from './views/AppDetailView.vue'
+import CommercialSoftwareView from './views/CommercialSoftwareView.vue'
 import ComputeHubView from './views/ComputeHubView.vue'
 import ComputeToolsView from './views/ComputeToolsView.vue'
 import SimulationAppView from './views/SimulationAppView.vue'

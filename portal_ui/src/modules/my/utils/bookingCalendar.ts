@@ -193,3 +193,60 @@ export function detectBookingConflicts(
     end,
   )
 }
+
+function formatIcsLocalDateTime(date: Date): string {
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+}
+
+export function buildBookingIcs(booking: BookingRecord): string {
+  const interval = resolveBookingInterval(booking)
+  const start = interval?.start ?? new Date()
+  const end = interval?.end ?? new Date(start.getTime() + DEFAULT_BOOKING_DURATION_MS)
+  const stamp = formatIcsLocalDateTime(new Date())
+  const summary = escapeIcsText(`[仿真预约] ${booking.app_name}`)
+  const descParts = [
+    `用途：${booking.purpose || '未填写'}`,
+    booking.user_display_name ? `预约人：${booking.user_display_name}` : '',
+    booking.user_department ? `部门：${booking.user_department}` : '',
+    booking.note ? `备注：${booking.note}` : '',
+  ].filter(Boolean)
+  const description = escapeIcsText(descParts.join('\n'))
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//NanGang//Simulation Portal Booking//ZH',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:nercar-booking-${booking.id}@portal.local`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART:${formatIcsLocalDateTime(start)}`,
+    `DTEND:${formatIcsLocalDateTime(end)}`,
+    `SUMMARY:${summary}`,
+    `DESCRIPTION:${description}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+}
+
+export function downloadBookingIcs(booking: BookingRecord): void {
+  const content = buildBookingIcs(booking)
+  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `booking-${booking.id}-${booking.app_name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_')}.ics`
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+  URL.revokeObjectURL(url)
+}

@@ -135,7 +135,7 @@
           <td>{{ pool.active_count }}</td>
           <td>{{ pool.queued_count }}</td>
           <td>{{ pool.auto_dispatch_enabled ? '启用' : '禁用' }}</td>
-          <td>ready {{ pool.dispatch_grace_seconds }}s · 失联 {{ pool.stale_timeout_seconds }}s · 空闲 {{ pool.idle_timeout_seconds || '-' }}s</td>
+          <td>ready {{ pool.dispatch_grace_seconds }}s · 失联 {{ pool.stale_timeout_seconds }}s · 空闲 {{ pool.idle_timeout_seconds ? `${pool.idle_timeout_seconds}s` : '不限' }}</td>
           <td>{{ pool.is_active ? '启用' : '禁用' }}</td>
           <td><button type="button" :data-testid="`admin-pool-edit-${pool.id}`" @click="openEdit(pool)">编辑</button></td>
         </tr>
@@ -426,7 +426,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-policy-card {
   display: grid;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bookingsForDay,
   bookingsForHourSlot,
+  buildBookingIcs,
   detectBookingConflicts,
   getCalendarWindow,
   isBookingMine,
@@ -71,5 +72,16 @@ describe('bookingCalendar utilities', () => {
 
     expect(isBookingMine(sampleBookings[0], 10)).toBe(true)
     expect(isBookingMine(sampleBookings[1], 10)).toBe(false)
+  })
+
+  it('builds a valid RFC 5545 .ics calendar payload for a booking', () => {
+    const ics = buildBookingIcs(sampleBookings[0])
+    expect(ics).toContain('BEGIN:VCALENDAR\r\n')
+    expect(ics).toContain('BEGIN:VEVENT\r\n')
+    expect(ics).toContain('UID:nercar-booking-1@portal.local\r\n')
+    expect(ics).toContain('DTSTART:20270104T090000\r\n')
+    expect(ics).toContain('DTEND:20270104T120000\r\n')
+    expect(ics).toContain('SUMMARY:[仿真预约] Fluent\r\n')
+    expect(ics).toContain('END:VCALENDAR\r\n')
   })
 })

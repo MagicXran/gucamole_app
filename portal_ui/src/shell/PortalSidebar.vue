@@ -1,11 +1,21 @@
 <template>
   <aside class="sidebar" aria-label="主导航">
     <div class="sidebar__brand">
-      <div class="sidebar__logo" aria-hidden="true">NG</div>
-      <div class="sidebar__brand-copy">
-        <div class="sidebar__brand-title">南京钢铁</div>
-        <div class="sidebar__brand-subtitle">SIMULATION PORTAL</div>
+      <div class="sidebar__brand-main">
+        <div class="sidebar__logo" aria-hidden="true">NG</div>
+        <div class="sidebar__brand-copy">
+          <div class="sidebar__brand-title">南京钢铁</div>
+          <div class="sidebar__brand-subtitle">SIMULATION PORTAL</div>
+        </div>
       </div>
+      <button
+        type="button"
+        class="sidebar__drawer-close"
+        aria-label="收起导航菜单"
+        @click="closeMobileNav"
+      >
+        ×
+      </button>
     </div>
 
     <nav class="sidebar__nav">
@@ -27,6 +37,7 @@
           :to="child.path || '/'"
           class="sidebar__item"
           active-class="sidebar__item--active"
+          @click="closeMobileNav"
         >
           <svg class="sidebar__icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <template v-if="iconKind(child.key) === 'compute'">
@@ -73,6 +84,7 @@
 import { storeToRefs } from 'pinia'
 import { RouterLink } from 'vue-router'
 
+import { closeMobileNav } from '@/shell/useShellChrome'
 import { useNavigationStore } from '@/stores/navigation'
 
 const navigationStore = useNavigationStore()
@@ -103,10 +115,31 @@ function iconKind(key: string): string {
 .sidebar__brand {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   padding: 6px 10px 16px;
   margin-bottom: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar__brand-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sidebar__drawer-close {
+  display: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--portal-radius-sm);
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .sidebar__logo {
@@ -231,5 +264,31 @@ function iconKind(key: string): string {
   font-size: 11px;
   color: #64748b;
   letter-spacing: 0.03em;
+}
+
+@media (max-width: 960px) {
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 248px;
+    z-index: 40;
+    transform: translateX(-105%);
+    transition: transform 0.2s ease;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.36);
+  }
+
+  .sidebar.sidebar--drawer-open {
+    transform: translateX(0);
+  }
+
+  .sidebar__drawer-close {
+    display: grid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
 }
 </style>

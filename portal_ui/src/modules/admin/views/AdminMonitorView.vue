@@ -147,7 +147,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-monitor__toolbar {
   display: flex;

@@ -94,10 +94,18 @@ describe('ComputeHubView', () => {
     })
     await flushPromises()
 
+    expect(wrapper.get('[data-testid="compute-kpi-strip"]').text()).toContain('3')
     expect(wrapper.get('[data-testid="compute-active-sessions"]').text()).toContain('Fluent 2021 R1')
     expect(wrapper.get('[data-testid="compute-active-sessions"]').text()).toContain('1h 1m')
     expect(wrapper.text()).toContain('Fluent 2021 R1')
     expect(wrapper.text()).toContain('连铸凝固仿真APP')
+
+    await wrapper.get('[data-testid="app-pin-2"]').trigger('click')
+    expect(wrapper.find('[data-testid="compute-kind-pinned"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="compute-kind-pinned"]').trigger('click')
+    expect(wrapper.text()).toContain('连铸凝固仿真APP')
+    expect(wrapper.text()).not.toContain('MeshTool')
+    await wrapper.get('[data-testid="compute-kind-all"]').trigger('click')
     expect(wrapper.text()).toContain('MeshTool')
 
     await wrapper.get('[data-testid="compute-kind-simulation_app"]').trigger('click')

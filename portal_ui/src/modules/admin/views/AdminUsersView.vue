@@ -241,7 +241,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-users__actions,
 .admin-users__panel-header,

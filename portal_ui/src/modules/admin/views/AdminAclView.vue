@@ -230,7 +230,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-acl__toolbar {
   display: flex;

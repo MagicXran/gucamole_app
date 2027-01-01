@@ -1,125 +1,79 @@
 import type { RouteRecordRaw } from 'vue-router'
 
-import AdminAccessView from '@/modules/admin/views/AdminAccessView.vue'
-import AdminAclView from '@/modules/admin/views/AdminAclView.vue'
-import AdminAnalyticsView from '@/modules/admin/views/AdminAnalyticsView.vue'
-import AdminAuditView from '@/modules/admin/views/AdminAuditView.vue'
-import AdminAppsView from '@/modules/admin/views/AdminAppsView.vue'
-import AdminDashboardView from '@/modules/admin/views/AdminDashboardView.vue'
-import AdminInsightsView from '@/modules/admin/views/AdminInsightsView.vue'
-import AdminMonitorView from '@/modules/admin/views/AdminMonitorView.vue'
-import AdminOperationsView from '@/modules/admin/views/AdminOperationsView.vue'
-import AdminPoolsView from '@/modules/admin/views/AdminPoolsView.vue'
-import AdminQueuesView from '@/modules/admin/views/AdminQueuesView.vue'
-import AdminResourcesView from '@/modules/admin/views/AdminResourcesView.vue'
-import AdminUsersView from '@/modules/admin/views/AdminUsersView.vue'
-import AdminVscodePoliciesView from '@/modules/admin/views/AdminVscodePoliciesView.vue'
-import AdminWorkersView from '@/modules/admin/views/AdminWorkersView.vue'
-
 export const adminRoutes: RouteRecordRaw[] = [
   {
     path: '/admin',
-    component: AdminDashboardView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminDashboardView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/resources',
-    component: AdminResourcesView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminResourcesView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/operations',
-    component: AdminOperationsView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminOperationsView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/access',
-    component: AdminAccessView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminAccessView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/insights',
-    component: AdminInsightsView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminInsightsView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/pools',
-    component: AdminPoolsView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminPoolsView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/analytics',
-    component: AdminAnalyticsView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminAnalyticsView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/apps',
-    component: AdminAppsView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminAppsView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/vscode-policies',
-    component: AdminVscodePoliciesView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminVscodePoliciesView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/users',
-    component: AdminUsersView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminUsersView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/acl',
-    component: AdminAclView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminAclView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/queues',
-    component: AdminQueuesView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminQueuesView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/monitor',
-    component: AdminMonitorView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminMonitorView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/workers',
-    component: AdminWorkersView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminWorkersView.vue'),
+    meta: { requiresAdmin: true },
   },
   {
     path: '/admin/audit',
-    component: AdminAuditView,
-    meta: {
-      requiresAdmin: true,
-    },
+    component: () => import('@/modules/admin/views/AdminAuditView.vue'),
+    meta: { requiresAdmin: true },
   },
 ]

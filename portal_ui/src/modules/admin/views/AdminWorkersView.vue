@@ -356,7 +356,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-@import './admin-ops.css';
 
 .admin-workers__toolbar,
 .admin-workers__actions,

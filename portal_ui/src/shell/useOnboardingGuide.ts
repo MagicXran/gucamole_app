@@ -341,6 +341,10 @@ export async function copyRemoteUserSpaceUnc(): Promise<boolean> {
   }
 }
 
+export function openGuideForContext(routePath: string, hasWorkspaceFiles = false) {
+  openOnboardingGuide(resolveSmartStepForContext(routePath, hasWorkspaceFiles))
+}
+
 export function useOnboardingGuide() {
   return {
     isOpen: readonly(isOpen),
@@ -350,6 +354,7 @@ export function useOnboardingGuide() {
     activeLaunchHint: readonly(activeLaunchHint),
     steps: ONBOARDING_STEPS,
     openGuide: openOnboardingGuide,
+    openGuideForContext,
     closeGuide: closeOnboardingGuide,
     goToStep: goToOnboardingStep,
     nextStep: nextOnboardingStep,

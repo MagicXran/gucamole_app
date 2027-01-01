@@ -225,6 +225,7 @@ def create_app() -> FastAPI:
     from backend.router import router as remote_apps_router
     from backend.admin_router import router as admin_router
     from backend.admin_analytics_router import router as admin_analytics_router
+    from backend.admin_app_policy_router import router as admin_app_policy_router
     from backend.admin_pool_router import router as admin_pool_router
     from backend.admin_worker_router import router as admin_worker_router
     from backend.app_attachment_router import router as app_attachment_router
@@ -278,6 +279,7 @@ def create_app() -> FastAPI:
     app.include_router(remote_apps_router)
     app.include_router(admin_router)
     app.include_router(admin_analytics_router)
+    app.include_router(admin_app_policy_router)
     app.include_router(admin_pool_router)
     app.include_router(admin_worker_router)
     app.include_router(monitor_router)

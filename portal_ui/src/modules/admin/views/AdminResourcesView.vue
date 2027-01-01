@@ -16,18 +16,23 @@
 
     <div class="admin-hub__body">
       <AdminPoolsView v-if="activeTab === 'pools'" />
-      <AdminAppsView v-else />
+      <AdminAppsView v-else-if="activeTab === 'apps'" />
+      <AdminUserAppPolicyCard v-else />
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.vue'
 import AdminAppsView from '@/modules/admin/views/AdminAppsView.vue'
 import AdminPoolsView from '@/modules/admin/views/AdminPoolsView.vue'
+
+const AdminUserAppPolicyCard = defineAsyncComponent(
+  () => import('@/modules/admin/components/AdminUserAppPolicyCard.vue'),
+)
 
 const route = useRoute()
 const router = useRouter()
@@ -35,10 +40,13 @@ const router = useRouter()
 const tabs: TabItem[] = [
   { value: 'pools', label: '容量池与保活策略' },
   { value: 'apps', label: '运行实例管理' },
+  { value: 'app-policies', label: '自研 App 管控策略' },
 ]
 
 function resolveTab(): string {
-  return route.query.tab === 'apps' ? 'apps' : 'pools'
+  if (route.query.tab === 'apps') return 'apps'
+  if (route.query.tab === 'app-policies') return 'app-policies'
+  return 'pools'
 }
 
 const activeTab = ref(resolveTab())

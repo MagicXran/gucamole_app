@@ -294,19 +294,90 @@ CREATE TABLE IF NOT EXISTS launch_queue (
 
 -- 应用目录（统一映射 GUI/脚本运行形态）
 CREATE TABLE IF NOT EXISTS catalog_app (
-    id             BIGINT PRIMARY KEY AUTO_INCREMENT,
-    app_key        VARCHAR(100) NOT NULL,
-    name           VARCHAR(200) NOT NULL,
-    app_kind       VARCHAR(50)  NOT NULL COMMENT 'simulation_runtime/remoteapp_exe/web_app',
-    icon           VARCHAR(100) DEFAULT 'desktop',
-    description    TEXT         DEFAULT NULL,
-    owner_user_id  BIGINT       DEFAULT NULL,
-    review_status  VARCHAR(30)  NOT NULL DEFAULT 'internal' COMMENT 'internal/draft/pending_review/rejected/approved/published/unpublished',
-    is_active      TINYINT(1)   NOT NULL DEFAULT 1,
-    created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    id                   BIGINT PRIMARY KEY AUTO_INCREMENT,
+    app_key              VARCHAR(100) NOT NULL,
+    app_code             VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '稳定短标识',
+    name                 VARCHAR(200) NOT NULL,
+    normalized_name      VARCHAR(200) NOT NULL DEFAULT '' COMMENT '判重规范化名称',
+    app_kind             VARCHAR(50)  NOT NULL COMMENT 'simulation_runtime/remoteapp_exe/web_app',
+    business_category    VARCHAR(40)  NOT NULL DEFAULT 'simulation_app' COMMENT 'simulation_resource/simulation_app/compute_tool',
+    runtime_kind         VARCHAR(40)  NOT NULL DEFAULT 'static_h5' COMMENT 'static_h5/external_web/win_exe/linux_bin/remote_instance',
+    integration_tier     VARCHAR(20)  NOT NULL DEFAULT 'tier1_launch' COMMENT 'tier1_launch/tier2_sdk',
+    visibility           VARCHAR(20)  NOT NULL DEFAULT 'public' COMMENT 'private/department/public',
+    icon                 VARCHAR(100) DEFAULT 'desktop',
+    summary              VARCHAR(500) NOT NULL DEFAULT '' COMMENT '卡片简介',
+    description          TEXT         DEFAULT NULL,
+    owner_user_id        BIGINT       DEFAULT NULL,
+    review_status        VARCHAR(30)  NOT NULL DEFAULT 'internal' COMMENT 'internal/draft/pending_review/rejected/approved/published/unpublished/archived',
+    published_version_id BIGINT       DEFAULT NULL COMMENT '线上生效版本 ID',
+    editing_version_id   BIGINT       DEFAULT NULL COMMENT '草稿或待审修订版本 ID',
+    unpublished_by       VARCHAR(20)  DEFAULT NULL COMMENT 'author/admin',
+    unpublished_reason   VARCHAR(500) DEFAULT NULL COMMENT '下架原因',
+    is_active            TINYINT(1)   NOT NULL DEFAULT 1,
+    created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_catalog_app_key (app_key),
-    INDEX idx_catalog_app_kind_active (app_kind, is_active)
+    INDEX idx_catalog_app_kind_active (app_kind, is_active),
+    INDEX idx_catalog_app_code (app_code),
+    INDEX idx_catalog_app_category_status (business_category, review_status, is_active),
+    INDEX idx_catalog_app_normalized_name (normalized_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS catalog_app_version (
+    id                   BIGINT PRIMARY KEY AUTO_INCREMENT,
+    app_id               BIGINT        NOT NULL,
+    version              VARCHAR(64)   NOT NULL,
+    review_status        VARCHAR(30)   NOT NULL DEFAULT 'draft' COMMENT 'draft/pending_review/rejected/approved/published/archived',
+    package_rel_path     VARCHAR(1000) DEFAULT NULL,
+    package_sha256       CHAR(64)      DEFAULT NULL,
+    package_size_bytes   BIGINT        DEFAULT NULL,
+    normalized_entry_url VARCHAR(1000) DEFAULT NULL,
+    entry_file           VARCHAR(500)  DEFAULT NULL,
+    form_config_json     JSON          DEFAULT NULL,
+    manual_md            MEDIUMTEXT    DEFAULT NULL,
+    submit_at            DATETIME      DEFAULT NULL,
+    reviewed_by          BIGINT        DEFAULT NULL,
+    reviewed_at          DATETIME      DEFAULT NULL,
+    reject_reason        VARCHAR(1000) DEFAULT NULL,
+    purge_pending        TINYINT(1)    NOT NULL DEFAULT 0,
+    purged_at            DATETIME      DEFAULT NULL,
+    created_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_cav_app_status (app_id, review_status, id),
+    INDEX idx_cav_sha256 (package_sha256),
+    INDEX idx_cav_entry_url (normalized_entry_url(255)),
+    INDEX idx_cav_purge_pending (purge_pending, purged_at),
+    FOREIGN KEY (app_id) REFERENCES catalog_app(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_sdk_credential (
+    id                 BIGINT PRIMARY KEY AUTO_INCREMENT,
+    app_id             BIGINT       NOT NULL,
+    client_id          VARCHAR(64)  NOT NULL,
+    secret_hash        CHAR(64)     NOT NULL,
+    signing_secret_enc VARCHAR(500) NOT NULL DEFAULT '',
+    status             VARCHAR(20)  NOT NULL DEFAULT 'active' COMMENT 'active/revoked',
+    last_used_at       DATETIME     DEFAULT NULL,
+    created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_app_sdk_client_id (client_id),
+    INDEX idx_app_sdk_cred_app (app_id, status),
+    FOREIGN KEY (app_id) REFERENCES catalog_app(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_launch_code (
+    code_hash   CHAR(64)     PRIMARY KEY,
+    app_id      BIGINT       NOT NULL,
+    user_id     BIGINT       NOT NULL,
+    username    VARCHAR(64)  NOT NULL,
+    department  VARCHAR(100) NOT NULL DEFAULT '',
+    task_id     VARCHAR(64)  DEFAULT NULL,
+    expires_at  DATETIME     NOT NULL,
+    consumed_at DATETIME     DEFAULT NULL,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_app_launch_code_expires (expires_at),
+    INDEX idx_app_launch_code_app_user (app_id, user_id),
+    FOREIGN KEY (app_id) REFERENCES catalog_app(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS app_attachment (
@@ -465,6 +536,8 @@ CREATE TABLE IF NOT EXISTS platform_task (
     status              VARCHAR(30)   NOT NULL DEFAULT 'submitted' COMMENT 'submitted/queued/assigned/preparing/running/uploading/succeeded/failed/cancelled',
     external_task_id    VARCHAR(200)  DEFAULT NULL,
     cancel_requested    TINYINT(1)    NOT NULL DEFAULT 0,
+    progress_percent    INT           NOT NULL DEFAULT 0 COMMENT '0-100 任务进度',
+    stage_label         VARCHAR(200)  NOT NULL DEFAULT '' COMMENT '当前计算阶段描述',
     params_json         JSON          DEFAULT NULL,
     result_summary_json JSON          DEFAULT NULL,
     created_at          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -592,9 +665,11 @@ CREATE TABLE IF NOT EXISTS sdk_package (
 CREATE TABLE IF NOT EXISTS sdk_version (
     id            BIGINT PRIMARY KEY AUTO_INCREMENT,
     package_id    BIGINT        NOT NULL,
-    version       VARCHAR(100)  NOT NULL,
-    release_notes TEXT          NULL,
-    released_at   DATETIME      DEFAULT NULL,
+    version             VARCHAR(100)  NOT NULL,
+    release_notes       TEXT          NULL,
+    change_tags_json    JSON          DEFAULT NULL COMMENT '变更分类标签数组',
+    is_current_platform TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '是否当前生产运行版本',
+    released_at         DATETIME      DEFAULT NULL,
     is_active     TINYINT(1)    NOT NULL DEFAULT 1,
     sort_order    INT           NOT NULL DEFAULT 0,
     created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -629,7 +704,13 @@ CREATE TABLE IF NOT EXISTS portal_runtime_setting (
 INSERT IGNORE INTO portal_runtime_setting (setting_key, setting_value, updated_by)
 VALUES
     ('orphan_idle_timeout_seconds', '0', 'init'),
-    ('orphan_stale_timeout_seconds', '0', 'init');
+    ('orphan_stale_timeout_seconds', '0', 'init'),
+    ('app_disallow_duplicate_name', '1', 'init'),
+    ('app_duplicate_name_scope', 'global', 'init'),
+    ('app_disallow_duplicate_artifact', '1', 'init'),
+    ('app_version_coexistence_mode', 'single_replace', 'init'),
+    ('app_auto_purge_superseded_packages', '1', 'init'),
+    ('app_private_h5_auto_publish', '0', 'init');
 
 -- 默认管理员 (密码: admin123，生产环境请立即修改)
 INSERT IGNORE INTO portal_user (id, username, password_hash, display_name, is_admin)

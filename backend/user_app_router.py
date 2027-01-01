@@ -446,7 +446,7 @@ async def launch_user_app(
     connections.update(win_conn)
     guac_username = f"portal_u{user.user_id}"
     if integration_tier == "tier2_sdk":
-        guac_service.invalidate_session(guac_username)
+        guac_service.invalidate_user_session(guac_username)
 
     try:
         redirect_url = await guac_service.launch_connection(

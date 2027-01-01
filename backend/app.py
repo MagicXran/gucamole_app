@@ -237,6 +237,7 @@ def create_app() -> FastAPI:
     from backend.admin_user_app_router import router as admin_user_app_router
     from backend.admin_worker_router import router as admin_worker_router
     from backend.app_attachment_router import router as app_attachment_router
+    from backend.app_sdk_gateway_router import router as app_sdk_gateway_router
     from backend.booking_router import router as booking_router
     from backend.case_center_router import router as case_center_router
     from backend.comment_router import router as comment_router
@@ -282,6 +283,7 @@ def create_app() -> FastAPI:
     app.include_router(session_router)
     app.include_router(sdk_center_router)
     app.include_router(app_attachment_router)
+    app.include_router(app_sdk_gateway_router)
     app.include_router(booking_router)
     app.include_router(case_center_router)
     app.include_router(comment_router)

@@ -1,0 +1,393 @@
+<template>
+  <section class="app-host" data-testid="web-app-host-view">
+    <header class="app-host__bar">
+      <div class="app-host__left">
+        <button type="button" class="ui-btn" @click="router.push('/apps')">← 返回仿真 App</button>
+        <strong>{{ launchCtx?.app_name || '加载应用中...' }}</strong>
+        <UiStatusBadge
+          v-if="launchCtx"
+          :label="launchCtx.integration_tier === 'tier2_sdk' ? 'L2 SDK 受控' : 'L1 轻量打开'"
+          :tone="launchCtx.integration_tier === 'tier2_sdk' ? 'info' : 'neutral'"
+        />
+      </div>
+      <div class="app-host__right">
+        <button
+          v-if="launchCtx?.integration_tier === 'tier2_sdk'"
+          type="button"
+          class="ui-btn ui-btn--primary"
+          data-testid="toggle-task-drawer"
+          @click="drawerOpen = !drawerOpen"
+        >
+          {{ drawerOpen ? '隐藏任务监控' : `任务监控 (${tasks.length})` }}
+        </button>
+        <a
+          v-if="launchCtx?.launch_url"
+          class="ui-btn"
+          :href="launchCtx.launch_url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          新窗口打开
+        </a>
+      </div>
+    </header>
+
+    <div v-if="errorMessage" class="app-host__error" role="alert">{{ errorMessage }}</div>
+    <div v-else class="app-host__stage" :class="{ 'app-host__stage--with-drawer': drawerOpen }">
+      <iframe
+        v-if="launchCtx?.launch_url"
+        ref="frameRef"
+        class="app-host__frame"
+        :src="launchCtx.launch_url"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
+        title="仿真 App 运行沙箱"
+      />
+      <aside v-if="drawerOpen" class="task-drawer" data-testid="app-task-lifecycle-drawer">
+        <header class="task-drawer__head">
+          <h2>任务生命周期监控</h2>
+          <button type="button" class="ui-btn" @click="loadTasks">刷新</button>
+        </header>
+        <p v-if="tasks.length === 0" class="task-drawer__empty">暂无运行记录</p>
+        <article v-for="task in tasks" :key="task.task_id" class="task-item">
+          <div class="task-item__top">
+            <strong>{{ task.stage_label || task.status }}</strong>
+            <span class="ui-tabular">{{ task.progress_percent }}%</span>
+          </div>
+          <div class="task-bar">
+            <div class="task-bar__fill" :style="{ width: `${task.progress_percent}%` }" />
+          </div>
+          <small class="mono">{{ task.task_id }} · {{ task.status }}</small>
+          <div class="task-item__actions">
+            <button
+              v-if="['submitted', 'queued', 'preparing', 'running', 'uploading'].includes(task.status)"
+              type="button"
+              class="ui-btn"
+              :data-testid="`cancel-task-${task.task_id}`"
+              @click="cancelTask(task.task_id)"
+            >
+              取消任务
+            </button>
+            <button
+              type="button"
+              class="ui-btn"
+              @click="openTaskDetail(task.task_id)"
+            >
+              日志与产物
+            </button>
+          </div>
+        </article>
+
+        <section v-if="activeDetail" class="task-detail">
+          <h3>日志（{{ activeDetail.task_id }}）</h3>
+          <pre class="task-logs">{{ formatLogs(activeDetail.logs) }}</pre>
+          <h3>产物</h3>
+          <ul class="task-artifacts">
+            <li v-if="activeDetail.artifacts.length === 0">暂无产物</li>
+            <li v-for="art in activeDetail.artifacts" :key="art.id">
+              <span>{{ art.display_name }}</span>
+              <RouterLink
+                v-if="art.relative_path && /\.(vtk|vtp|vtu)$/i.test(art.display_name)"
+                :to="`/viewer?path=${encodeURIComponent(art.relative_path)}`"
+              >
+                3D 预览
+              </RouterLink>
+            </li>
+          </ul>
+        </section>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+
+import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
+import http from '@/services/http'
+
+const SDK_CHANNEL = 'nercar-app-sdk-v1'
+
+type LaunchContext = {
+  app_id: number
+  app_name: string
+  runtime_kind: string
+  integration_tier: string
+  open_mode: string
+  launch_url: string
+  target_origin: string
+}
+
+type TaskRow = {
+  task_id: string
+  status: string
+  progress_percent: number
+  stage_label: string
+}
+
+type TaskDetail = TaskRow & {
+  logs: Array<{ seq_no: number; level: string; message: string }>
+  artifacts: Array<{ id: number; display_name: string; relative_path?: string | null }>
+}
+
+const route = useRoute()
+const router = useRouter()
+const appId = Number(route.params.appId || 0)
+const frameRef = ref<HTMLIFrameElement | null>(null)
+const launchCtx = ref<LaunchContext | null>(null)
+const errorMessage = ref('')
+const drawerOpen = ref(false)
+const tasks = ref<TaskRow[]>([])
+const activeDetail = ref<TaskDetail | null>(null)
+
+function formatLogs(logs: TaskDetail['logs']) {
+  if (!logs || logs.length === 0) return '暂无日志'
+  return logs.map((l) => `[#${l.seq_no}] [${l.level}] ${l.message}`).join('\n')
+}
+
+async function loadTasks() {
+  try {
+    const res = await http.get<{ items: TaskRow[] }>('/api/app-sdk/v1/tasks', { params: { app_id: appId } })
+    tasks.value = res.data.items || []
+  } catch {
+    tasks.value = []
+  }
+}
+
+async function openTaskDetail(taskId: string) {
+  const res = await http.get<TaskDetail>(`/api/app-sdk/v1/tasks/${taskId}`)
+  activeDetail.value = res.data
+}
+
+async function cancelTask(taskId: string) {
+  await http.post(`/api/app-sdk/v1/tasks/${taskId}/cancel`)
+  if (frameRef.value?.contentWindow && launchCtx.value?.target_origin) {
+    frameRef.value.contentWindow.postMessage(
+      { channel: SDK_CHANNEL, type: 'event', action: 'nercar:task:cancel', payload: { task_id: taskId } },
+      launchCtx.value.target_origin,
+    )
+  }
+  await loadTasks()
+}
+
+async function handleBridgeMessage(event: MessageEvent) {
+  const msg = event.data
+  if (!msg || msg.channel !== SDK_CHANNEL || msg.type !== 'request') return
+  // 严格校验消息来源窗口与跨源 origin，防止第三方页面伪造指令
+  if (!launchCtx.value || event.source !== frameRef.value?.contentWindow) return
+  if (launchCtx.value.target_origin && event.origin !== launchCtx.value.target_origin) return
+
+  const reply = (ok: boolean, data?: unknown, error?: string) => {
+    ;(event.source as Window | null)?.postMessage(
+      { channel: SDK_CHANNEL, type: 'response', id: msg.id, ok, data, error },
+      event.origin,
+    )
+  }
+
+  try {
+    const p = msg.payload || {}
+    if (msg.action === 'init') {
+      reply(true, { app_id: appId, sdk_version: '1.0.0' })
+    } else if (msg.action === 'task.create') {
+      const res = await http.post('/api/app-sdk/v1/tasks', { ...p, app_id: appId })
+      await loadTasks()
+      reply(true, res.data)
+    } else if (msg.action === 'task.progress') {
+      const res = await http.post(`/api/app-sdk/v1/tasks/${p.task_id}/progress`, p)
+      await loadTasks()
+      reply(true, res.data)
+    } else if (msg.action === 'task.logs') {
+      const res = await http.post(`/api/app-sdk/v1/tasks/${p.task_id}/logs`, { items: p.items || [] })
+      reply(true, res.data)
+    } else if (msg.action === 'task.artifact') {
+      const res = await http.post(`/api/app-sdk/v1/tasks/${p.task_id}/artifacts`, p)
+      reply(true, res.data)
+    } else if (msg.action === 'task.complete') {
+      const res = await http.post(`/api/app-sdk/v1/tasks/${p.task_id}/complete`, p)
+      await loadTasks()
+      reply(true, res.data)
+    } else if (msg.action === 'task.fail') {
+      const res = await http.post(`/api/app-sdk/v1/tasks/${p.task_id}/fail`, p)
+      await loadTasks()
+      reply(true, res.data)
+    } else if (msg.action === 'workspace.list') {
+      const res = await http.get('/api/app-sdk/v1/workspace/list', { params: { path: p.path || '' } })
+      reply(true, res.data)
+    } else {
+      reply(false, undefined, `未知动作: ${msg.action}`)
+    }
+  } catch (error) {
+    reply(false, undefined, error instanceof Error ? error.message : '宿主调用失败')
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('message', handleBridgeMessage)
+  try {
+    const res = await http.post<LaunchContext>('/api/app-sdk/v1/auth/issue-launch-code', { app_id: appId })
+    launchCtx.value = res.data
+    if (res.data.integration_tier === 'tier2_sdk') {
+      drawerOpen.value = true
+      await loadTasks()
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '无法获取应用启动上下文'
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('message', handleBridgeMessage)
+})
+</script>
+
+<style scoped>
+.app-host {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: calc(100vh - 120px);
+  gap: 10px;
+}
+
+.app-host__bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface);
+}
+
+.app-host__left,
+.app-host__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-host__error {
+  padding: 20px;
+  border: 1px solid var(--portal-danger-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-danger-surface);
+  color: var(--portal-danger);
+}
+
+.app-host__stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-height: 540px;
+}
+
+.app-host__stage--with-drawer {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.app-host__frame {
+  width: 100%;
+  height: 100%;
+  min-height: 540px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: #fff;
+}
+
+.task-drawer {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface);
+  overflow-y: auto;
+}
+
+.task-drawer__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.task-drawer__head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.task-drawer__empty {
+  color: var(--portal-muted);
+  font-size: 13px;
+}
+
+.task-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-sm);
+  background: var(--portal-surface-subtle);
+}
+
+.task-item__top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.task-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--portal-border);
+  overflow: hidden;
+}
+
+.task-bar__fill {
+  height: 100%;
+  background: var(--portal-primary);
+}
+
+.mono {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: var(--portal-muted);
+}
+
+.task-item__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.task-detail h3 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.task-logs {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--portal-radius-sm);
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 11px;
+}
+
+.task-artifacts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.task-artifacts li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+</style>

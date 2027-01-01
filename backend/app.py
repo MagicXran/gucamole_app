@@ -209,12 +209,19 @@ def _register_core_routes(app: FastAPI):
 def _mount_portal_frontend(app: FastAPI):
     portal_ui_path = _portal_ui_root()
     portal_ui_assets_path = portal_ui_path / "assets"
+    portal_ui_sdk_path = portal_ui_path / "sdk"
     if portal_ui_path.exists():
         if portal_ui_assets_path.exists():
             app.mount(
                 "/portal/assets",
                 StaticFiles(directory=str(portal_ui_assets_path)),
                 name="portal-ui-assets",
+            )
+        if portal_ui_sdk_path.exists():
+            app.mount(
+                "/sdk",
+                StaticFiles(directory=str(portal_ui_sdk_path)),
+                name="portal-sdk-assets",
             )
 
         def portal_ui_index(full_path: str = ""):

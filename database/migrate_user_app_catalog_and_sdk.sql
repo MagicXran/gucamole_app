@@ -85,6 +85,13 @@ SET @sql = IF(
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+SET @sql = IF(
+    (SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'catalog_app' AND COLUMN_NAME = 'icon') <> 'text',
+    "ALTER TABLE catalog_app MODIFY COLUMN icon TEXT COLLATE utf8mb4_unicode_ci NULL COMMENT 'Lucide 图标名或净化 SVG'",
+    "SELECT 'catalog_app.icon already text' AS info"
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 UPDATE catalog_app
 SET app_code = app_key
 WHERE app_code = '';
@@ -92,6 +99,12 @@ WHERE app_code = '';
 UPDATE catalog_app
 SET normalized_name = LOWER(TRIM(name))
 WHERE normalized_name = '';
+
+UPDATE catalog_app
+SET business_category = 'simulation_resource',
+    runtime_kind = 'remote_instance'
+WHERE app_kind = 'simulation_runtime'
+  AND (business_category = 'simulation_app' OR runtime_kind = 'static_h5');
 
 SET @sql = IF(
     (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'catalog_app' AND INDEX_NAME = 'idx_catalog_app_code') = 0,

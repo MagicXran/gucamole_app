@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS catalog_app (
     runtime_kind         VARCHAR(40)  NOT NULL DEFAULT 'static_h5' COMMENT 'static_h5/external_web/win_exe/linux_bin/remote_instance',
     integration_tier     VARCHAR(20)  NOT NULL DEFAULT 'tier1_launch' COMMENT 'tier1_launch/tier2_sdk',
     visibility           VARCHAR(20)  NOT NULL DEFAULT 'public' COMMENT 'private/department/public',
-    icon                 VARCHAR(100) DEFAULT 'desktop',
+    icon                 TEXT         DEFAULT NULL COMMENT 'Lucide 图标名或净化 SVG',
     summary              VARCHAR(500) NOT NULL DEFAULT '' COMMENT '卡片简介',
     description          TEXT         DEFAULT NULL,
     owner_user_id        BIGINT       DEFAULT NULL,

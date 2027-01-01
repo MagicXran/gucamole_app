@@ -236,3 +236,83 @@ class GuacamoleCrypto:
                 "parameters": params,
             }
         }
+
+    @staticmethod
+    def build_vnc_connection(
+        name: str,
+        hostname: str,
+        port: int = 5900,
+        password: str = "",
+        color_depth: int = 24,
+        read_only: bool = False,
+        disable_copy: bool = False,
+        disable_paste: bool = False,
+        cursor: str = "remote",
+        autoretry: int = 3,
+    ) -> dict:
+        """构建 Guacamole 1.6.0 VNC 连接参数（用于 Linux GUI 容器与固定代理槽位）。"""
+        params = {
+            "hostname": hostname,
+            "port": str(port),
+            "cursor": cursor,
+            "autoretry": str(max(0, int(autoretry))),
+        }
+        if password:
+            params["password"] = password
+        if color_depth in (8, 16, 24, 32):
+            params["color-depth"] = str(color_depth)
+        if read_only:
+            params["read-only"] = "true"
+        if disable_copy:
+            params["disable-copy"] = "true"
+        if disable_paste:
+            params["disable-paste"] = "true"
+        return {
+            name: {
+                "protocol": "vnc",
+                "parameters": params,
+            }
+        }
+
+    @staticmethod
+    def build_ssh_connection(
+        name: str,
+        hostname: str,
+        port: int = 22,
+        username: str = "",
+        password: str = "",
+        private_key: str = "",
+        passphrase: str = "",
+        command: str = "",
+        font_size: int = 13,
+        color_scheme: str = "white-black",
+        disable_copy: bool = False,
+        disable_paste: bool = False,
+    ) -> dict:
+        """构建 Guacamole 1.6.0 SSH 连接参数（用于 Linux TUI 交互终端容器）。"""
+        params = {
+            "hostname": hostname,
+            "port": str(port),
+            "font-size": str(max(8, min(32, int(font_size)))),
+            "color-scheme": color_scheme,
+        }
+        if username:
+            params["username"] = username
+        if password:
+            params["password"] = password
+        if private_key:
+            params["private-key"] = private_key
+        if passphrase:
+            params["passphrase"] = passphrase
+        if command:
+            params["command"] = command
+        if disable_copy:
+            params["disable-copy"] = "true"
+        if disable_paste:
+            params["disable-paste"] = "true"
+        return {
+            name: {
+                "protocol": "ssh",
+                "parameters": params,
+            }
+        }

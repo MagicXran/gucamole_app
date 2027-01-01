@@ -72,7 +72,7 @@ describe('PortalShell', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('仿真应用列表')
+    expect(wrapper.text()).toContain('仿真 App')
   })
 
   it('renders compute tools route content', async () => {

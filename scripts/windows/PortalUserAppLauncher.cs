@@ -844,6 +844,9 @@ namespace NercarPortal
             }
         }
 
+        private const int MaxZipEntries = 20000;
+        private const long MaxZipTotalBytes = 4L * 1024L * 1024L * 1024L;
+
         private static void SafeExtractZip(string zipPath, string destinationDir)
         {
             string destRoot = Path.GetFullPath(destinationDir);
@@ -852,11 +855,25 @@ namespace NercarPortal
                 ? destRoot
                 : destRoot + Path.DirectorySeparatorChar;
 
+            int entryCount = 0;
+            long totalExtracted = 0;
+            byte[] buffer = new byte[65536];
+
             using (ZipArchive archive = ZipFile.OpenRead(zipPath))
             {
                 foreach (ZipArchiveEntry entry in archive.Entries)
                 {
-                    string rel = (entry.FullName ?? string.Empty).Replace('/', '\\').TrimStart('\\');
+                    entryCount++;
+                    if (entryCount > MaxZipEntries)
+                    {
+                        throw new InvalidOperationException("压缩包文件数量超过安全上限（" + MaxZipEntries + "）。");
+                    }
+                    string rawName = entry.FullName ?? string.Empty;
+                    if (rawName.IndexOf('\0') >= 0)
+                    {
+                        throw new InvalidOperationException("检测到非法压缩包文件名（包含空字节）。");
+                    }
+                    string rel = rawName.Replace('/', '\\').TrimStart('\\');
                     if (string.IsNullOrEmpty(rel))
                     {
                         continue;
@@ -870,7 +887,7 @@ namespace NercarPortal
                     {
                         throw new InvalidOperationException("压缩包解压目标越界：" + entry.FullName);
                     }
-                    if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                    if (rawName.EndsWith("/", StringComparison.Ordinal) || rawName.EndsWith("\\", StringComparison.Ordinal))
                     {
                         Directory.CreateDirectory(targetPath);
                         continue;
@@ -880,7 +897,20 @@ namespace NercarPortal
                     {
                         Directory.CreateDirectory(parent);
                     }
-                    entry.ExtractToFile(targetPath, true);
+                    using (Stream src = entry.Open())
+                    using (FileStream dst = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                    {
+                        int read;
+                        while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            totalExtracted += read;
+                            if (totalExtracted > MaxZipTotalBytes)
+                            {
+                                throw new InvalidOperationException("压缩包解压总大小超过安全上限（4 GB）。");
+                            }
+                            dst.Write(buffer, 0, read);
+                        }
+                    }
                 }
             }
         }

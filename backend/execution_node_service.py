@@ -440,6 +440,18 @@ class MySQLExecutionNodeRepository:
             {"task_id": task_id, "status": status},
         )
 
+    def list_running_leases(self) -> list[dict[str, Any]]:
+        return self._db.execute_query(
+            """
+            SELECT l.id, l.task_id, l.container_name, l.ui_mode, l.created_at,
+                   t.status AS task_status,
+                   TIMESTAMPDIFF(SECOND, l.created_at, NOW()) AS age_seconds
+            FROM app_execution_lease l
+            LEFT JOIN platform_task t ON t.task_id = l.task_id
+            WHERE l.status = 'running'
+            """
+        ) or []
+
     def get_running_lease_by_task(self, task_id: str) -> dict[str, Any] | None:
         row = self._db.execute_query(
             "SELECT * FROM app_execution_lease WHERE task_id = %(tid)s AND status = 'running' ORDER BY id DESC LIMIT 1",
@@ -646,3 +658,24 @@ class ExecutionNodeService:
 
     def get_running_lease_by_task(self, task_id: str) -> dict[str, Any] | None:
         return self._repo.get_running_lease_by_task(task_id)
+
+    def reconcile_orphan_leases(self, container_exists_fn=None) -> int:
+        """回收已进入终态任务或底层容器已消失的孤儿租约（不中断活跃长任务）。"""
+        released = 0
+        terminal_task_statuses = {"succeeded", "failed", "cancelled"}
+        for lease in self._repo.list_running_leases():
+            lease_id = int(lease["id"])
+            task_status = str(lease.get("task_status") or "").lower()
+            if task_status in terminal_task_statuses:
+                end_status = "released" if task_status in {"succeeded", "cancelled"} else "failed"
+                self._repo.release_lease(lease_id, status=end_status)
+                released += 1
+                continue
+            container_name = str(lease.get("container_name") or "").strip()
+            age_seconds = int(lease.get("age_seconds") or 0)
+            if container_name and age_seconds >= 120 and container_exists_fn is not None:
+                exists = container_exists_fn(container_name)
+                if exists is False:
+                    self._repo.release_lease(lease_id, status="failed")
+                    released += 1
+        return released

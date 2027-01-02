@@ -151,4 +151,31 @@ describe('launchRemoteApp popup focus handling', () => {
     expect(html).toContain('bindIframePasteBridge')
     expect(html).toContain('checkGuacamoleDisconnect')
   })
+
+  it('escapes script-breaking characters in inline config JSON and guards beforeunload', async () => {
+    let html = ''
+    const popup = {
+      closed: false,
+      document: {
+        open: vi.fn(),
+        write: vi.fn((value: string) => {
+          html += value
+        }),
+        close: vi.fn(),
+      },
+    } as unknown as Window
+
+    const { renderGuacamoleWindow } = await import('@/modules/compute/services/launch')
+    renderGuacamoleWindow(
+      popup,
+      '测试</script>',
+      'http://10.0.9.93:8880/remote-session/#/client/x?token=</script><script>alert(1)</script>',
+      'session-42',
+    )
+
+    expect(html).not.toContain('?token=</script><script>')
+    expect(html).toContain('\\u003c/script\\u003e')
+    expect(html).toContain('window.__portalClosing=true;control.stop();stopTimers();notifySessionEnd()')
+    expect(html).toContain('if(window.__portalClosing||!cfg.sessionId){return;}')
+  })
 })

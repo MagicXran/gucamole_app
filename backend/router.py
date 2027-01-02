@@ -141,10 +141,17 @@ def _resolve_userapp_rds_template() -> dict[str, Any] | None:
 def resolve_remote_session_external_url(scheme: str, host: str) -> str:
     """按当前请求域名动态拼装远程会话入口 URL，路径跟随外部配置（默认 /remote-session）。"""
     clean_host = (host or "").strip()
-    if not clean_host:
+    if not clean_host or any(ch in clean_host for ch in ("\r", "\n", "/", "\\", " ")):
         return ""
-    clean_scheme = (scheme or "http").strip() or "http"
+    raw_scheme = (scheme or "http").strip().lower()
+    clean_scheme = raw_scheme if raw_scheme in {"http", "https"} else "http"
     configured_path = urlsplit(str(CONFIG.get("guacamole", {}).get("external_url") or "")).path.rstrip("/")
+    if (
+        any(ch in configured_path for ch in ("\r", "\n", "\\"))
+        or ".." in configured_path.split("/")
+        or configured_path.startswith("//")
+    ):
+        configured_path = ""
     session_path = configured_path or "/remote-session"
     if not session_path.startswith("/"):
         session_path = f"/{session_path}"

@@ -97,7 +97,7 @@
             <div>自研 {{ node.active_userapp_sessions }} / {{ node.max_concurrent_sessions }}</div>
             <small v-if="node.commercial_active_sessions > 0" class="node-note">商业软件在线: {{ node.commercial_active_sessions }}</small>
           </td>
-          <td>
+          <td class="ready-cell">
             <button
               type="button"
               class="ui-btn"
@@ -420,6 +420,11 @@ onMounted(() => {
 .weight-pill {
   font-size: 11.5px;
   color: var(--portal-muted);
+  white-space: nowrap;
+}
+
+.ready-cell,
+.nodes-table .ui-btn {
   white-space: nowrap;
 }
 

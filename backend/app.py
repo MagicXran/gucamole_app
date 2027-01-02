@@ -67,6 +67,15 @@ def _run_pool_and_worker_maintenance() -> None:
     cleanup_idle_sessions()
     reconcile_offline_workers()
     reconcile_stalled_assigned_tasks()
+    try:
+        from backend.admin_execution_node_router import execution_node_service
+        from backend.linux_container_runner import linux_container_runner
+
+        execution_node_service.reconcile_orphan_leases(
+            container_exists_fn=linux_container_runner.container_exists,
+        )
+    except Exception:
+        logger.exception("回收孤儿执行租约异常")
     probe_runtime_health()
     dispatch_ready_queue_entries()
 

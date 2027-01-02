@@ -9,6 +9,7 @@ import socket
 import struct
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -16,7 +17,12 @@ from typing import Any, Callable
 import httpx
 
 from backend.domain_events import DomainError
-from backend.vnc_proxy_router import derive_linux_session_password, fixed_proxy_port, vnc_proxy_registry
+from backend.vnc_proxy_router import (
+    ProxySlotConflictError,
+    derive_linux_session_password,
+    fixed_proxy_port,
+    vnc_proxy_registry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +218,21 @@ class LinuxContainerRunner:
             },
         }
 
+    def container_exists(self, container_name: str) -> bool | None:
+        """查询 Docker 容器是否存在；Socket 不可用或请求异常时返回 None（避免误回收）。"""
+        if not container_name or not os.path.exists(self.docker_socket):
+            return None
+        try:
+            with self._client(timeout=5.0) as client:
+                resp = client.get(f"/containers/{container_name}/json")
+                if resp.status_code == 200:
+                    return True
+                if resp.status_code == 404:
+                    return False
+                return None
+        except Exception:
+            return None
+
     def stop_and_remove_container(self, container_name: str) -> None:
         if not container_name or not os.path.exists(self.docker_socket):
             return
@@ -358,7 +379,7 @@ class LinuxContainerRunner:
         upstream_port = 2222 if protocol == "ssh" else 5900
         quota = enforce_linux_container_quota(cpu_cores, memory_mb)
         container_name = f"nercar-linux-u{int(user_id)}-a{int(app_id)}"
-        run_id = f"ui_{int(user_id)}_{int(app_id)}"
+        run_id = f"ui_{int(user_id)}_{int(app_id)}_{uuid.uuid4().hex[:8]}"
         _local_tmp, _local_out, host_tmp, host_out = self._prepare_run_dirs(run_id)
         session_password = derive_linux_session_password(jwt_secret, user_id, app_id)
 
@@ -398,26 +419,36 @@ class LinuxContainerRunner:
                     raise DomainError(502, "docker_start_failed", f"启动 Linux 交互容器失败: {s_res.text[:300]}")
                 container_ip = self._inspect_container_ip(client, cid)
         except DomainError:
+            shutil.rmtree(self.container_linux_tmp_root / run_id, ignore_errors=True)
             raise
         except Exception as exc:
+            shutil.rmtree(self.container_linux_tmp_root / run_id, ignore_errors=True)
             raise DomainError(502, "docker_launch_error", f"调用 Docker 启动 Linux 交互容器失败: {exc}") from exc
 
         if not container_ip or not self._wait_for_tcp(container_ip, upstream_port, timeout_seconds=12.0):
             self.stop_and_remove_container(container_name)
+            shutil.rmtree(self.container_linux_tmp_root / run_id, ignore_errors=True)
             raise DomainError(
                 502,
                 "linux_container_port_timeout",
                 f"Linux 容器启动后 {protocol.upper()} 端口({upstream_port}) 未就绪，请检查入口程序是否正常驻留",
             )
 
-        vnc_proxy_registry.register(
-            user_id,
-            app_id,
-            container_ip,
-            upstream_port,
-            container_name=container_name,
-            protocol=protocol,
-        )
+        owner_token = cid[:12]
+        try:
+            vnc_proxy_registry.register(
+                user_id,
+                app_id,
+                container_ip,
+                upstream_port,
+                container_name=container_name,
+                protocol=protocol,
+                owner_token=owner_token,
+            )
+        except ProxySlotConflictError as exc:
+            self.stop_and_remove_container(container_name)
+            shutil.rmtree(self.container_linux_tmp_root / run_id, ignore_errors=True)
+            raise DomainError(409, "linux_proxy_slot_conflict", str(exc)) from exc
         listen_port = fixed_proxy_port(protocol, user_id, app_id)
 
         def _watch_interactive() -> None:
@@ -431,7 +462,8 @@ class LinuxContainerRunner:
             except Exception:
                 pass
             finally:
-                vnc_proxy_registry.remove(user_id, app_id, protocol=protocol)
+                vnc_proxy_registry.remove(user_id, app_id, protocol=protocol, expected_owner=owner_token)
+                shutil.rmtree(self.container_linux_tmp_root / run_id, ignore_errors=True)
                 if on_exited is not None:
                     try:
                         on_exited(exit_code)

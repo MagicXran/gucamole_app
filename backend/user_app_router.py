@@ -809,18 +809,23 @@ async def launch_user_app(
                                 for idx, ln in enumerate(log_lines[-100:], start=1)
                             ],
                         )
-                    # 自动归档 /output 产物到个人空间 Output/<task_id>/
+                    # 自动归档 /output 产物到个人空间 Output/<task_id>/（跳过符号链接防越界）
                     if output_dir.is_dir():
                         user_out_root = (gateway_service._drive_root / f"portal_u{user.user_id}" / "Output" / task_id).resolve()
-                        files = [p for p in output_dir.rglob("*") if p.is_file()]
+                        files = [p for p in output_dir.rglob("*") if p.is_file() and not p.is_symlink()]
                         if files:
                             user_out_root.mkdir(parents=True, exist_ok=True)
                             import shutil
                             for fp in files:
+                                resolved_fp = fp.resolve()
+                                if not str(resolved_fp).startswith(str(output_dir.resolve()) + os.sep):
+                                    continue
                                 rel = fp.relative_to(output_dir)
                                 dest = (user_out_root / rel).resolve()
+                                if not str(dest).startswith(str(user_out_root) + os.sep):
+                                    continue
                                 dest.parent.mkdir(parents=True, exist_ok=True)
-                                shutil.copy2(fp, dest)
+                                shutil.copy2(resolved_fp, dest)
                                 gateway_service.register_artifact(
                                     task_id,
                                     app_id=app_id,
@@ -948,15 +953,15 @@ async def launch_user_app(
             execution_node_service.release_lease(lease_id, status="failed")
             raise exc.to_http_exception() from exc
 
-        connections, _ = _build_all_connections_with_errors(user.user_id)
-        connection_name, linux_conn = build_user_linux_bin_connection(
-            user_id=user.user_id,
-            app_id=app_id,
-            ui_mode=ui_mode,
-        )
-        connections.update(linux_conn)
         guac_username = f"portal_u{user.user_id}"
         try:
+            connections, _ = _build_all_connections_with_errors(user.user_id)
+            connection_name, linux_conn = build_user_linux_bin_connection(
+                user_id=user.user_id,
+                app_id=app_id,
+                ui_mode=ui_mode,
+            )
+            connections.update(linux_conn)
             redirect_url = await guac_service.launch_connection(
                 username=guac_username,
                 connections=connections,
@@ -1011,10 +1016,7 @@ async def launch_user_app(
     selected_node = None
     schedule_reason = "默认 Windows RDS 节点"
     rds_template = None
-    try:
-        all_win_nodes = execution_node_service.list_nodes(os_type="windows")
-    except Exception:
-        all_win_nodes = []
+    all_win_nodes = execution_node_service.list_nodes(os_type="windows")
 
     if all_win_nodes:
         try:

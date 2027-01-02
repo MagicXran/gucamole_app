@@ -26,6 +26,12 @@ class UpstreamTarget:
     host: str
     port: int
     container_name: str = ""
+    route_key: str = ""
+    owner_token: str = ""
+
+
+class ProxySlotConflictError(RuntimeError):
+    """固定槽位端口已被其他活跃应用会话占用，拒绝覆盖以防串线劫持。"""
 
 
 def compute_fixed_proxy_slot(user_id: int, app_id: int, *, total_slots: int = FIXED_PROXY_SLOT_COUNT) -> int:
@@ -67,13 +73,25 @@ class FixedRouteProxyRegistry:
         *,
         container_name: str = "",
         protocol: str = "vnc",
+        owner_token: str = "",
     ) -> str:
         key = self.build_route_key(user_id, app_id)
         if port < 1 or port > 65535:
             raise ValueError("upstream port must be in 1..65535")
-        target = UpstreamTarget(host=host, port=int(port), container_name=container_name)
+        target = UpstreamTarget(
+            host=host,
+            port=int(port),
+            container_name=container_name,
+            route_key=key,
+            owner_token=owner_token,
+        )
         listen_port = fixed_proxy_port(protocol, user_id, app_id)
         with self._lock:
+            existing = self._port_routes.get(listen_port)
+            if existing is not None and existing.route_key and existing.route_key != key:
+                raise ProxySlotConflictError(
+                    f"固定代理槽位端口 {listen_port} 已被 {existing.route_key} 占用，拒绝为 {key} 覆盖"
+                )
             self._routes[key] = target
             self._port_routes[listen_port] = target
         return key
@@ -86,15 +104,30 @@ class FixedRouteProxyRegistry:
         with self._lock:
             return self._port_routes.get(int(listen_port))
 
-    def remove(self, user_id: int, app_id: int, *, protocol: str | None = None) -> UpstreamTarget | None:
+    def remove(
+        self,
+        user_id: int,
+        app_id: int,
+        *,
+        protocol: str | None = None,
+        expected_owner: str | None = None,
+    ) -> UpstreamTarget | None:
         key = self.build_route_key(user_id, app_id)
         with self._lock:
+            current = self._routes.get(key)
+            if expected_owner is not None and current is not None and current.owner_token != expected_owner:
+                return None
             removed = self._routes.pop(key, None)
-            if protocol is not None:
-                self._port_routes.pop(fixed_proxy_port(protocol, user_id, app_id), None)
-            else:
-                self._port_routes.pop(fixed_proxy_port("vnc", user_id, app_id), None)
-                self._port_routes.pop(fixed_proxy_port("ssh", user_id, app_id), None)
+            ports = (
+                [fixed_proxy_port(protocol, user_id, app_id)]
+                if protocol is not None
+                else [fixed_proxy_port("vnc", user_id, app_id), fixed_proxy_port("ssh", user_id, app_id)]
+            )
+            for p in ports:
+                p_cur = self._port_routes.get(p)
+                if p_cur is not None and p_cur.route_key == key:
+                    if expected_owner is None or p_cur.owner_token == expected_owner:
+                        self._port_routes.pop(p, None)
             return removed
 
     def snapshot(self) -> dict[str, UpstreamTarget]:

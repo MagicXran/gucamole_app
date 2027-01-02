@@ -63,7 +63,8 @@ describe('Three-card no-manifest app upload flow', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="upload-tier-select"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="upload-tier-readonly"]').attributes('value')).toContain('仅支持 L1')
+    expect(wrapper.find('[data-testid="upload-tier-readonly"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="upload-advanced-sdk"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="upload-name-input"]').setValue('公式计算器')
     await wrapper.get('[data-testid="upload-summary-input"]').setValue('纯前端钢材物性计算')
@@ -85,12 +86,133 @@ describe('Three-card no-manifest app upload flow', () => {
       expect.objectContaining({
         business_category: 'compute_tool',
         runtime_kind: 'static_h5',
+        sdk_mode: 'disabled',
+        integration_tier: 'tier1_launch',
         name: '公式计算器',
         entry_file: 'demo.html',
         staged_upload_token: 'tok123',
       }),
     )
     expect(submitSpy).toHaveBeenCalledWith(9)
+  })
+
+  it('hides required tier selector on simulation_app and auto-expands advanced SDK section when detected', async () => {
+    vi.spyOn(userAppsApi, 'checkDuplicateAppName').mockResolvedValue({
+      data: { duplicate: false, existing_name: null },
+      headers: {},
+    } as never)
+    vi.spyOn(userAppsApi, 'uploadAndInspectPackage').mockResolvedValue({
+      data: {
+        staged_upload_token: 'tok_sdk',
+        sha256: 'abc123456789',
+        size_bytes: 2048,
+        original_filename: 'solver.zip',
+        runtime_kind: 'static_h5',
+        html_candidates: ['index.html'],
+        exe_candidates: [],
+        exec_candidates: [],
+        suggested_entry: 'index.html',
+        needed_libraries: [],
+        sdk_detection: {
+          detected: true,
+          markers: ['nercar-app-sdk.js'],
+          recommended_tier: 'tier2_sdk',
+          confidence: 'high',
+          note: '已自动识别平台 SDK 接入特征（nercar-app-sdk.js），将按 L2 受控模式接入。',
+        },
+      },
+      headers: {},
+    } as never)
+    const createSpy = vi.spyOn(userAppsApi, 'createUserAppDraft').mockResolvedValue({
+      data: { app: { id: 15, name: 'SDK应用' } },
+      headers: {},
+    } as never)
+    vi.spyOn(userAppsApi, 'submitUserAppReview').mockResolvedValue({
+      data: { app: { id: 15 }, auto_published: false },
+      headers: {},
+    } as never)
+
+    const wrapper = mount(AppUploadFormModal, {
+      props: { open: true, category: 'simulation_app' },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="upload-tier-select"]').exists()).toBe(false)
+    const details = wrapper.get('[data-testid="upload-advanced-sdk"]').element as HTMLDetailsElement
+    expect(details.open).toBe(false)
+
+    await wrapper.get('[data-testid="upload-name-input"]').setValue('SDK应用')
+    await wrapper.get('[data-testid="upload-summary-input"]').setValue('自动探测 SDK 接入')
+    const fileInput = wrapper.get('[data-testid="upload-file-input"]')
+    Object.defineProperty(fileInput.element, 'files', { value: [new File(['zip'], 'solver.zip', { type: 'application/zip' })] })
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="upload-sdk-detection-note"]').text()).toContain('nercar-app-sdk.js')
+    expect((wrapper.get('[data-testid="upload-advanced-sdk"]').element as HTMLDetailsElement).open).toBe(true)
+
+    await wrapper.get('[data-testid="upload-submit-review"]').trigger('click')
+    await flushPromises()
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sdk_mode: 'auto',
+        integration_tier: 'tier1_launch',
+      }),
+    )
+  })
+
+  it('shows SDK credentials button for auto L1 simulation apps and hides it for compute_tool', async () => {
+    vi.spyOn(userAppsApi, 'listPlazaApps').mockResolvedValue({ data: { items: [] }, headers: {} } as never)
+    vi.spyOn(userAppsApi, 'listMyApps').mockResolvedValue({
+      data: {
+        items: [
+          {
+            id: 41,
+            app_key: 'u-41',
+            app_code: 'ext-l1',
+            name: '外部L1系统',
+            business_category: 'simulation_app',
+            runtime_kind: 'external_web',
+            integration_tier: 'tier1_launch',
+            sdk_mode: 'auto',
+            sdk_status: 'l1_only',
+            visibility: 'public',
+            icon: 'globe',
+            summary: 'ok',
+            review_status: 'published',
+            published_version: '1.0.0',
+          },
+          {
+            id: 42,
+            app_key: 'u-42',
+            app_code: 'tool-l1',
+            name: '纯计算工具',
+            business_category: 'compute_tool',
+            runtime_kind: 'static_h5',
+            integration_tier: 'tier1_launch',
+            sdk_mode: 'disabled',
+            sdk_status: 'l1_only',
+            visibility: 'public',
+            icon: 'calculate',
+            summary: 'ok',
+            review_status: 'published',
+            published_version: '1.0.0',
+          },
+        ],
+      },
+      headers: {},
+    } as never)
+
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/apps')
+    await router.isReady()
+    const wrapper = mount(SimulationAppsHubView, { global: { plugins: [router] } })
+    await flushPromises()
+    await wrapper.get('[data-testid="apps-hub-tab-manage"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="app-credentials-btn-41"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="app-credentials-btn-42"]').exists()).toBe(false)
   })
 
   it('overrides default JSON Content-Type header with multipart/form-data for FormData uploads', async () => {

@@ -108,6 +108,7 @@ APP_SDK_SPEC: dict[str, Any] = {
         {"name": "NERCAR_WORKSPACE_DIR", "description": "当前用户的个人空间工作目录路径。"},
         {"name": "NERCAR_OUTPUT_DIR", "description": "本次任务专属输出目录；任务退出后自动归档至 UserSpace/Output/{task_id}/。"},
         {"name": "NERCAR_STATUS_FILE", "description": "可选极简状态文件路径（写入 progress、stage、status JSON）。"},
+        {"name": "NERCAR_SDK_V1_MARKER", "description": "官方 SDK 固定标识串（打包时包含该常量或在包根目录放置空文件 .nercar-sdk，上传探包即自动识别为 L2）。"},
     ],
     "error_codes": [
         {"code": "invalid_launch_code", "http": 401, "meaning": "launch_code 不存在、已过期或已被消费重放。"},

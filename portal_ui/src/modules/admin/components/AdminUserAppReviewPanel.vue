@@ -48,7 +48,10 @@
             <small class="mono">{{ item.app_code }}</small>
           </td>
           <td>{{ item.owner_display_name || item.owner_username || '-' }} · {{ item.owner_department || '未设置' }}</td>
-          <td>{{ item.business_category }} · {{ item.runtime_kind }}</td>
+          <td>
+            <div>{{ item.business_category }} · {{ item.runtime_kind }}</div>
+            <small class="sdk-tag">{{ reviewSdkLabel(item) }}</small>
+          </td>
           <td class="ui-tabular">
             线上 {{ item.published_version || '-' }} / 待审 {{ item.editing_version || '-' }}
           </td>
@@ -136,6 +139,15 @@ const issuedCreds = ref<{ appName: string; client_id: string; client_secret: str
 function matchingNodesFor(runtimeKind: string) {
   const os = runtimeKind === 'win_exe' ? 'windows' : 'linux'
   return executionNodes.value.filter((n) => n.os_type === os)
+}
+
+function reviewSdkLabel(item: UserAppRecord): string {
+  if (item.business_category === 'compute_tool' || item.sdk_mode === 'disabled') return '纯 L1（强制）'
+  if (item.sdk_status === 'l2_verified') return 'L2 已验证运行'
+  if (item.sdk_detection_source === 'auto_inspect') return 'L2 自动检出（请核验内网/权限）'
+  if (item.sdk_detection_source === 'credentials') return 'L2 已签发凭证待验'
+  if (item.integration_tier === 'tier2_sdk' || item.sdk_mode === 'enabled') return 'L2 手动启用（请核验内网/权限）'
+  return 'L1 轻量打开'
 }
 
 async function handlePlacementChange(item: UserAppRecord, value: string) {
@@ -296,6 +308,13 @@ onMounted(() => {
   font-family: Consolas, monospace;
   font-size: 11.5px;
   color: var(--portal-muted);
+}
+
+.sdk-tag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--portal-primary);
 }
 
 .review-actions {

@@ -1,7 +1,17 @@
 export type BusinessCategory = 'simulation_resource' | 'simulation_app' | 'compute_tool'
 export type RuntimeKind = 'static_h5' | 'external_web' | 'win_exe' | 'linux_bin' | 'remote_instance'
 export type IntegrationTier = 'tier1_launch' | 'tier2_sdk'
+export type SdkMode = 'auto' | 'disabled' | 'enabled'
+export type SdkStatus = 'l1_only' | 'l2_detected' | 'l2_verified'
 export type AppVisibility = 'private' | 'department' | 'public'
+
+export type SdkDetectionResult = {
+  detected: boolean
+  markers: string[]
+  recommended_tier: IntegrationTier
+  confidence: 'high' | 'none'
+  note: string
+}
 
 export type HtmlEntryInfo = {
   path: string
@@ -30,6 +40,7 @@ export type UploadInspectResult = {
     elf_type?: string
   } | null
   needed_libraries: string[]
+  sdk_detection?: SdkDetectionResult | null
 }
 
 export type UserAppRecord = {
@@ -40,6 +51,9 @@ export type UserAppRecord = {
   business_category: BusinessCategory
   runtime_kind: RuntimeKind
   integration_tier: IntegrationTier
+  sdk_mode?: SdkMode
+  sdk_status?: SdkStatus
+  sdk_detection_source?: string
   visibility: AppVisibility
   placement_mode?: 'auto' | 'pinned_node' | 'label_match'
   target_node_id?: number | null
@@ -67,7 +81,8 @@ export type UserAppRecord = {
 export type UserAppDraftPayload = {
   business_category: BusinessCategory
   runtime_kind: RuntimeKind
-  integration_tier: IntegrationTier
+  integration_tier?: IntegrationTier
+  sdk_mode?: SdkMode
   name: string
   app_code: string
   version: string

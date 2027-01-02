@@ -202,12 +202,14 @@ class MySQLUserAppRepository:
             """
             INSERT INTO catalog_app (
                 app_key, app_code, name, normalized_name, app_kind,
-                business_category, runtime_kind, integration_tier, visibility,
+                business_category, runtime_kind, integration_tier,
+                sdk_mode, sdk_status, sdk_detection_source, visibility,
                 icon, summary, description, owner_user_id, review_status, is_active
             )
             VALUES (
                 %(app_key)s, %(app_code)s, %(name)s, %(normalized_name)s, %(app_kind)s,
-                %(business_category)s, %(runtime_kind)s, %(integration_tier)s, %(visibility)s,
+                %(business_category)s, %(runtime_kind)s, %(integration_tier)s,
+                %(sdk_mode)s, %(sdk_status)s, %(sdk_detection_source)s, %(visibility)s,
                 %(icon)s, %(summary)s, %(description)s, %(owner_user_id)s, %(review_status)s, 1
             )
             """,

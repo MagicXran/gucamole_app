@@ -124,7 +124,7 @@ def create_sdk_task(
     app_id = int(payload["app_id"]) if is_app_token else int(req.app_id or 0)
     if app_id <= 0:
         raise HTTPException(status_code=400, detail={"code": "missing_app_id", "message": "缺少 app_id"})
-    return gateway_service.create_task(
+    created = gateway_service.create_task(
         app_id=app_id,
         user_id=int(payload["user_id"]),
         title=req.title,
@@ -133,6 +133,8 @@ def create_sdk_task(
         params=req.params,
         task_kind="external_app_task" if is_app_token else "app_sdk_task",
     )
+    gateway_service.mark_sdk_verified(app_id, source="runtime")
+    return created
 
 
 @router.get("/tasks")
@@ -253,6 +255,26 @@ def fail_sdk_task(
         )
     except DomainError as exc:
         raise exc.to_http_exception() from exc
+
+
+@router.post("/apps/{app_id}/sdk-verified")
+def mark_app_sdk_verified(app_id: int, user: UserInfo = Depends(get_current_user)):
+    app_row = app_repo.get_app(app_id)
+    if not app_row or not app_row.get("is_active", 1):
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在或已停用"})
+    is_owner = int(app_row.get("owner_user_id") or 0) == user.user_id
+    if app_row.get("review_status") != "published" and not (user.is_admin or is_owner):
+        raise HTTPException(status_code=403, detail={"code": "app_not_published", "message": "应用尚未上架"})
+    if not user.is_admin and not is_owner:
+        vis = str(app_row.get("visibility") or "public")
+        if vis == "private":
+            raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "该应用仅作者可见"})
+        if vis == "department":
+            my_dept = app_repo.get_user_department(user.user_id)
+            owner_dept = app_repo.get_user_department(int(app_row.get("owner_user_id") or 0))
+            if not my_dept or my_dept != owner_dept:
+                raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "该应用仅同部门可见"})
+    return gateway_service.mark_sdk_verified(app_id, source="runtime")
 
 
 @router.get("/workspace/list")

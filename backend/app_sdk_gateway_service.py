@@ -79,6 +79,38 @@ class AppSdkGatewayService:
             return None
         return self.issue_credentials(app_id)
 
+    def has_active_credentials(self, app_id: int) -> bool:
+        return bool(self.get_credential_status(app_id).get("has_credentials"))
+
+    def mark_sdk_verified(self, app_id: int, *, source: str = "runtime") -> dict[str, Any]:
+        """当平台真实观测到 SDK 握手、换票或任务创建时，原子将应用升级为 l2_verified。"""
+        app_row = self._app_repo.get_app(int(app_id))
+        if not app_row:
+            return {"upgraded": False, "reason": "app_not_found"}
+        if str(app_row.get("business_category") or "") == "compute_tool":
+            return {"upgraded": False, "reason": "compute_tool_l1_only"}
+        if str(app_row.get("sdk_mode") or "auto") == "disabled":
+            return {"upgraded": False, "reason": "sdk_disabled"}
+        self._db.execute_update(
+            """
+            UPDATE catalog_app
+            SET integration_tier = 'tier2_sdk',
+                sdk_status = 'l2_verified',
+                sdk_detection_source = %(src)s
+            WHERE id = %(aid)s
+              AND business_category <> 'compute_tool'
+              AND sdk_mode <> 'disabled'
+            """,
+            {"aid": int(app_id), "src": str(source or "runtime")[:32]},
+        )
+        return {
+            "upgraded": True,
+            "app_id": int(app_id),
+            "integration_tier": "tier2_sdk",
+            "sdk_status": "l2_verified",
+            "sdk_detection_source": str(source or "runtime")[:32],
+        }
+
     def get_credential_status(self, app_id: int) -> dict[str, Any]:
         row = self._db.execute_query(
             """
@@ -147,25 +179,38 @@ class AppSdkGatewayService:
         if not ver:
             raise DomainError(404, "version_not_found", "应用版本不存在")
 
-        department = self._app_repo.get_user_department(user_id)
-        raw_code = f"lc_{secrets.token_urlsafe(24)}"
-        expires_at = (datetime.now() + timedelta(seconds=LAUNCH_CODE_TTL_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
-        self._db.execute_update(
-            """
-            INSERT INTO app_launch_code (code_hash, app_id, user_id, username, department, expires_at)
-            VALUES (%(code_hash)s, %(app_id)s, %(user_id)s, %(username)s, %(department)s, %(expires_at)s)
-            """,
-            {
-                "code_hash": hash_secret(raw_code),
-                "app_id": app_id,
-                "user_id": user_id,
-                "username": username,
-                "department": department,
-                "expires_at": expires_at,
-            },
+        runtime_kind = str(app_row.get("runtime_kind") or "")
+        business_category = str(app_row.get("business_category") or "simulation_app")
+        sdk_mode = str(app_row.get("sdk_mode") or "auto")
+        sdk_status = str(app_row.get("sdk_status") or "l1_only")
+        integration_tier = str(app_row.get("integration_tier") or "tier1_launch")
+        needs_launch_code = (
+            runtime_kind == "external_web"
+            and business_category != "compute_tool"
+            and sdk_mode != "disabled"
+            and (integration_tier == "tier2_sdk" or self.has_active_credentials(app_id))
         )
 
-        runtime_kind = str(app_row.get("runtime_kind") or "")
+        raw_code = ""
+        if needs_launch_code:
+            department = self._app_repo.get_user_department(user_id)
+            raw_code = f"lc_{secrets.token_urlsafe(24)}"
+            expires_at = (datetime.now() + timedelta(seconds=LAUNCH_CODE_TTL_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
+            self._db.execute_update(
+                """
+                INSERT INTO app_launch_code (code_hash, app_id, user_id, username, department, expires_at)
+                VALUES (%(code_hash)s, %(app_id)s, %(user_id)s, %(username)s, %(department)s, %(expires_at)s)
+                """,
+                {
+                    "code_hash": hash_secret(raw_code),
+                    "app_id": app_id,
+                    "user_id": user_id,
+                    "username": username,
+                    "department": department,
+                    "expires_at": expires_at,
+                },
+            )
+
         launch_url = ""
         target_origin = ""
         if runtime_kind == "static_h5":
@@ -179,8 +224,11 @@ class AppSdkGatewayService:
             target_origin = base
         elif runtime_kind == "external_web":
             raw_url = str(ver.get("normalized_entry_url") or "")
-            sep = "&" if "?" in raw_url else "?"
-            launch_url = f"{raw_url}{sep}launch_code={raw_code}&app_id={app_id}" if raw_url else ""
+            if raw_url and raw_code:
+                sep = "&" if "?" in raw_url else "?"
+                launch_url = f"{raw_url}{sep}launch_code={raw_code}&app_id={app_id}"
+            else:
+                launch_url = raw_url
             from urllib.parse import urlsplit
             parts = urlsplit(raw_url)
             target_origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
@@ -188,11 +236,14 @@ class AppSdkGatewayService:
         return {
             "app_id": app_id,
             "app_name": app_row.get("name"),
+            "business_category": business_category,
             "runtime_kind": runtime_kind,
-            "integration_tier": app_row.get("integration_tier"),
+            "integration_tier": integration_tier,
+            "sdk_mode": sdk_mode,
+            "sdk_status": sdk_status,
             "open_mode": (ver.get("form_config_json") or {}).get("open_mode", "embedded"),
             "launch_code": raw_code,
-            "expires_in": LAUNCH_CODE_TTL_SECONDS,
+            "expires_in": LAUNCH_CODE_TTL_SECONDS if raw_code else 0,
             "launch_url": launch_url,
             "target_origin": target_origin,
         }
@@ -262,6 +313,7 @@ class AppSdkGatewayService:
             "UPDATE app_sdk_credential SET last_used_at = NOW() WHERE id = %(id)s",
             {"id": cred["id"]},
         )
+        self.mark_sdk_verified(int(row["app_id"]), source="runtime")
 
         token_payload = {
             "type": "app_sdk_session",

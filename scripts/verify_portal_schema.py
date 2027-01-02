@@ -50,7 +50,8 @@ REQUIRED_COLUMNS = {
     "portal_user": {"quota_bytes", "department", "auth_version"},
     "catalog_app": {
         "app_key", "app_code", "name", "normalized_name", "app_kind",
-        "business_category", "runtime_kind", "integration_tier", "visibility",
+        "business_category", "runtime_kind", "integration_tier",
+        "sdk_mode", "sdk_status", "sdk_detection_source", "visibility",
         "placement_mode", "target_node_id", "required_capabilities_json",
         "summary", "review_status", "published_version_id", "editing_version_id",
         "unpublished_by", "unpublished_reason", "is_active",

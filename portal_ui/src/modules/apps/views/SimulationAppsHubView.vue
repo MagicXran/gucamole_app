@@ -48,8 +48,8 @@
               <p>{{ runtimeLabel(item.runtime_kind) }} · v{{ item.published_version || '1.0.0' }}</p>
             </div>
             <UiStatusBadge
-              :label="item.integration_tier === 'tier2_sdk' ? 'L2 SDK' : 'L1 打开'"
-              :tone="item.integration_tier === 'tier2_sdk' ? 'info' : 'neutral'"
+              :label="sdkBadgeLabel(item)"
+              :tone="sdkBadgeTone(item)"
             />
           </header>
           <p class="sim-app-card__summary">{{ item.summary || '暂无简介' }}</p>
@@ -131,7 +131,7 @@
                   重新上架
                 </button>
                 <button
-                  v-if="item.integration_tier === 'tier2_sdk'"
+                  v-if="item.business_category !== 'compute_tool' && item.sdk_mode !== 'disabled'"
                   type="button"
                   class="ui-btn"
                   :data-testid="`app-credentials-btn-${item.id}`"
@@ -146,8 +146,8 @@
 
         <div v-if="credBanner" class="cred-banner" data-testid="app-credentials-banner">
           <div>
-            <strong>{{ credBanner.appName }} · L2 SDK 凭证</strong>
-            <p class="mono">client_id: {{ credBanner.client_id || '尚未签发（审批上架后自动签发或点击下方重置）' }}</p>
+            <strong>{{ credBanner.appName }} · SDK 接入凭证</strong>
+            <p class="mono">client_id: {{ credBanner.client_id || '尚未签发（点击右侧「立即签发」，签发后启动独立 Web 应用将自动携带 launch_code）' }}</p>
             <p v-if="credBanner.client_secret" class="mono">client_secret（仅展示一次）: {{ credBanner.client_secret }}</p>
           </div>
           <div class="cred-banner__actions">
@@ -284,6 +284,18 @@ async function loadMyApps() {
 function openUploadModal(category: BusinessCategory) {
   modalCategory.value = category
   modalOpen.value = true
+}
+
+function sdkBadgeLabel(item: UserAppRecord): string {
+  if (item.sdk_status === 'l2_verified') return 'L2 SDK'
+  if (item.integration_tier === 'tier2_sdk' || item.sdk_status === 'l2_detected') return 'L2 待验'
+  return 'L1 打开'
+}
+
+function sdkBadgeTone(item: UserAppRecord): 'info' | 'neutral' | 'success' {
+  if (item.sdk_status === 'l2_verified') return 'success'
+  if (item.integration_tier === 'tier2_sdk' || item.sdk_status === 'l2_detected') return 'info'
+  return 'neutral'
 }
 
 async function openApp(item: UserAppRecord) {

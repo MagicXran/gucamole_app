@@ -40,7 +40,9 @@
               data-testid="upload-version-input"
             >
           </label>
+        </div>
 
+        <div class="form-grid form-grid--meta">
           <label class="field">
             <span>运行形态 *</span>
             <select v-model="form.runtime_kind" data-testid="upload-runtime-select">
@@ -48,21 +50,6 @@
                 {{ opt.label }}
               </option>
             </select>
-          </label>
-
-          <label class="field">
-            <span>接口接入层级 *</span>
-            <select v-if="props.category !== 'compute_tool'" v-model="form.integration_tier" data-testid="upload-tier-select">
-              <option value="tier1_launch">L1 轻量打开（零代码改造直开/跳转）</option>
-              <option value="tier2_sdk">L2 SDK 深度嵌入（任务进度、日志、取消与归档）</option>
-            </select>
-            <input
-              v-else
-              type="text"
-              readonly
-              value="L1 轻量打开（计算工具仅支持 L1，不涉及 L2）"
-              data-testid="upload-tier-readonly"
-            >
           </label>
 
           <label class="field">
@@ -134,6 +121,14 @@
               <template v-if="inspectResult.binary_info?.arch"> · {{ inspectResult.binary_info.arch }}</template>
               <template v-if="uploadInstantHit"> · 已秒传复用暂存包</template>
             </p>
+            <p
+              v-if="inspectResult?.sdk_detection && props.category !== 'compute_tool'"
+              class="upload-box__meta"
+              :class="{ 'upload-box__meta--sdk': inspectResult.sdk_detection.detected }"
+              data-testid="upload-sdk-detection-note"
+            >
+              {{ inspectResult.sdk_detection.note }}
+            </p>
           </div>
 
           <label class="field">
@@ -197,7 +192,7 @@
               </select>
             </label>
           </div>
-          <div v-if="form.integration_tier === 'tier2_sdk'" class="form-grid">
+          <div v-if="props.category !== 'compute_tool' && form.sdk_mode === 'enabled'" class="form-grid">
             <label class="field">
               <span>L2 任务对接方向</span>
               <select v-model="callbackMode">
@@ -223,7 +218,7 @@
               <input v-model.number="maxConcurrent" type="number" min="1" max="64">
             </label>
           </div>
-          <label v-if="form.integration_tier === 'tier2_sdk'" class="field">
+          <label v-if="effectiveSdkEnabled" class="field">
             <span>L2 通信模式</span>
             <select v-model="sidecarMode">
               <option value="output_dir_auto">零代码：环境变量 + 输出目录自动归档</option>
@@ -277,6 +272,29 @@
           <textarea v-model="form.manual_md" rows="3" placeholder="填写输入数据格式、参数说明与结果解释..." />
         </label>
       </fieldset>
+
+      <details
+        v-if="props.category !== 'compute_tool'"
+        class="advanced-sdk"
+        :open="advancedSdkOpen"
+        data-testid="upload-advanced-sdk"
+        @toggle="advancedSdkOpen = ($event.target as HTMLDetailsElement).open"
+      >
+        <summary>高级集成（SDK 任务管控，可选，默认自动识别）</summary>
+        <div class="advanced-sdk__body">
+          <label class="field">
+            <span>SDK 接入策略</span>
+            <select v-model="form.sdk_mode" data-testid="upload-sdk-mode-select">
+              <option value="auto">自动识别（推荐，未检测到平台 SDK 时按 L1 轻量打开）</option>
+              <option value="disabled">强制纯 L1 打开（不预建任务、不挂内网、不签发凭证）</option>
+              <option value="enabled">手动启用 L2 SDK 接入（适用于加壳单文件或第三方回调）</option>
+            </select>
+          </label>
+          <p class="field__hint">
+            未接入 SDK 的应用无需选择此项；第三方独立 Web 应用如需后端换票，上架前也可在「我的应用」点击「SDK 凭证」按需签发。
+          </p>
+        </div>
+      </details>
     </form>
 
     <template #footer>
@@ -318,8 +336,8 @@ import {
 import type {
   AppVisibility,
   BusinessCategory,
-  IntegrationTier,
   RuntimeKind,
+  SdkMode,
   UploadInspectResult,
 } from '@/modules/apps/types'
 
@@ -366,13 +384,21 @@ const form = reactive({
   app_code: '',
   version: '1.0.0',
   runtime_kind: 'static_h5' as RuntimeKind,
-  integration_tier: 'tier1_launch' as IntegrationTier,
+  sdk_mode: 'auto' as SdkMode,
   visibility: 'public' as AppVisibility,
   icon: 'desktop',
   summary: '',
   manual_md: '',
   entry_file: 'index.html',
   entry_url: '',
+})
+
+const advancedSdkOpen = ref(false)
+const effectiveSdkEnabled = computed(() => {
+  if (props.category === 'compute_tool') return false
+  if (form.sdk_mode === 'disabled') return false
+  if (form.sdk_mode === 'enabled') return true
+  return Boolean(inspectResult.value?.sdk_detection?.detected)
 })
 
 const openMode = ref<'embedded' | 'new_tab'>('embedded')
@@ -517,7 +543,8 @@ watch(
     uploadInstantHit.value = false
     entryFilter.value = ''
     form.runtime_kind = runtimeCatalog[cat][0].value
-    form.integration_tier = 'tier1_launch'
+    form.sdk_mode = cat === 'compute_tool' ? 'disabled' : 'auto'
+    advancedSdkOpen.value = false
     form.entry_file = form.runtime_kind === 'static_h5' ? 'index.html' : ''
     form.entry_url = ''
   },
@@ -600,6 +627,9 @@ async function handleFileChange(event: Event) {
     if (res.data.suggested_entry) {
       form.entry_file = res.data.suggested_entry
     }
+    if (props.category !== 'compute_tool' && res.data.sdk_detection?.detected) {
+      advancedSdkOpen.value = true
+    }
   } catch (error) {
     inspectResult.value = null
     const errObj = error as { name?: string; code?: string }
@@ -619,7 +649,7 @@ function buildFormConfig(): Record<string, unknown> {
   if (form.runtime_kind === 'static_h5') {
     return {
       open_mode: openMode.value,
-      sdk_permissions: form.integration_tier === 'tier2_sdk' ? ['workspace_read', 'workspace_write', 'task_lifecycle'] : [],
+      sdk_permissions: effectiveSdkEnabled.value ? ['workspace_read', 'workspace_write', 'task_lifecycle'] : [],
     }
   }
   if (form.runtime_kind === 'external_web') {
@@ -681,10 +711,12 @@ async function save(submitImmediately: boolean) {
   errorMessage.value = ''
   submitting.value = true
   try {
+    const resolvedSdkMode: SdkMode = props.category === 'compute_tool' ? 'disabled' : form.sdk_mode
     const createRes = await createUserAppDraft({
       business_category: props.category,
       runtime_kind: form.runtime_kind,
-      integration_tier: form.integration_tier,
+      sdk_mode: resolvedSdkMode,
+      integration_tier: resolvedSdkMode === 'enabled' ? 'tier2_sdk' : 'tier1_launch',
       name: form.name,
       app_code: form.app_code,
       version: form.version,
@@ -757,8 +789,13 @@ function submitForm() {
   gap: 12px;
 }
 
+.form-grid--meta {
+  grid-template-columns: 1.6fr 1fr 1fr;
+}
+
 @media (max-width: 720px) {
-  .form-grid {
+  .form-grid,
+  .form-grid--meta {
     grid-template-columns: 1fr;
   }
 }
@@ -822,6 +859,31 @@ function submitForm() {
 
 .upload-box__meta--ok {
   color: var(--portal-success);
+}
+
+.upload-box__meta--sdk {
+  color: var(--portal-primary);
+  font-weight: 600;
+}
+
+.advanced-sdk {
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-md);
+  background: var(--portal-surface-subtle);
+  padding: 10px 14px;
+}
+
+.advanced-sdk summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--portal-body);
+}
+
+.advanced-sdk__body {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .upload-progress {

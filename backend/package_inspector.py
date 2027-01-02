@@ -23,6 +23,17 @@ HASH_CHUNK_BYTES = 1024 * 1024
 AUTO_HUB_SENTINEL = "__auto_hub__"
 AUTO_HUB_FILENAME = "_portal_hub.html"
 
+SDK_MARKER_FILE = ".nercar-sdk"
+MAX_SDK_SCAN_BYTES = 64 * 1024 * 1024  # 64 MiB binary scan cap
+MAX_SDK_ARCHIVE_TEXT_FILES = 200
+MAX_SDK_ARCHIVE_TEXT_BYTES = 8 * 1024 * 1024  # 8 MiB text scan cap
+MAX_SDK_TEXT_FILE_BYTES = 256 * 1024  # 256 KiB per text file
+H5_SDK_MARKERS = ("nercar-app-sdk-v1", "nercar-app-sdk.js", "NercarAppSDK", "NERCAR_SDK_V1_MARKER")
+NATIVE_SDK_MARKERS = ("NERCAR_SDK_V1_MARKER", "NERCAR_APP_TOKEN", "NERCAR_SDK_ENDPOINT", "NERCAR_STATUS_FILE")
+_H5_TEXT_SUFFIXES = (".html", ".htm", ".js", ".mjs")
+_WIN_ZIP_SCAN_SUFFIXES = (".exe", ".dll", ".py", ".ps1", ".bat", ".cmd", ".js", ".config", ".json")
+_LINUX_TAR_SCAN_SUFFIXES = (".sh", ".py", ".js", ".mjs", ".appimage", ".bin", ".elf")
+
 IGNORED_ARCHIVE_PARTS = frozenset({".git", "__MACOSX", "node_modules", ".svn", ".hg"})
 IGNORED_ARCHIVE_BASENAMES = frozenset({".DS_Store", "Thumbs.db"})
 HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
@@ -670,3 +681,159 @@ def validate_external_url(
     netloc = hostname if (port is None or port == default_port) else f"{hostname}:{port}"
     path = parsed.path.rstrip("/") if parsed.path not in ("", "/") else ""
     return urlunsplit((scheme, netloc, path, parsed.query, ""))
+
+
+def _scan_stream_for_markers(
+    stream,
+    markers: tuple[str, ...],
+    *,
+    include_utf16le: bool = False,
+    max_bytes: int = MAX_SDK_SCAN_BYTES,
+) -> set[str]:
+    """流式扫描字节流中的平台 SDK 标识串（支持 ASCII/UTF-8 与可选 UTF-16LE，防跨块漏检）。"""
+    patterns: list[tuple[str, bytes]] = [(m, m.encode("utf-8")) for m in markers]
+    if include_utf16le:
+        patterns.extend((m, m.encode("utf-16le")) for m in markers)
+    max_pat_len = max((len(p) for _, p in patterns), default=1)
+    overlap_len = max(64, max_pat_len - 1)
+    found: set[str] = set()
+    tail = b""
+    scanned = 0
+    while scanned < max_bytes:
+        to_read = min(HASH_CHUNK_BYTES, max_bytes - scanned)
+        chunk = stream.read(to_read)
+        if not chunk:
+            break
+        scanned += len(chunk)
+        window = tail + chunk
+        for marker, needle in patterns:
+            if marker not in found and needle in window:
+                found.add(marker)
+        if len(found) == len(markers):
+            break
+        tail = window[-overlap_len:]
+    return found
+
+
+def _build_sdk_detection_result(found_markers: set[str], runtime_kind: str) -> dict[str, Any]:
+    markers = sorted(found_markers)
+    detected = bool(markers)
+    if detected:
+        note = f"已自动识别平台 SDK 接入特征（{', '.join(markers)}），将按 L2 受控模式接入。"
+    elif runtime_kind in {"win_exe", "linux_bin"}:
+        note = "未检测到平台 SDK 特征，将默认按 L1 轻量打开接入；若安装包已加壳压缩，可在高级选项中手动开启 L2。"
+    else:
+        note = "未检测到平台 SDK 特征，将默认按 L1 轻量打开接入。"
+    return {
+        "detected": detected,
+        "markers": markers,
+        "recommended_tier": "tier2_sdk" if detected else "tier1_launch",
+        "confidence": "high" if detected else "none",
+        "note": note,
+    }
+
+
+def detect_sdk_in_package(file_path: Path, original_filename: str, runtime_kind: str) -> dict[str, Any]:
+    """在不执行任何代码的前提下快速探测安装包是否集成平台 SDK（有界扫描，防卡顿）。"""
+    found: set[str] = set()
+    lower_name = str(original_filename or file_path.name).lower()
+    try:
+        if runtime_kind == "static_h5" and zipfile.is_zipfile(file_path):
+            scanned_files = 0
+            scanned_bytes = 0
+            with zipfile.ZipFile(file_path, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    member_name = _decode_zip_filename(info)
+                    pure = PurePosixPath(member_name.replace("\\", "/"))
+                    if _is_ignored_archive_path(pure):
+                        continue
+                    if pure.name.lower() == SDK_MARKER_FILE:
+                        found.add(SDK_MARKER_FILE)
+                        continue
+                    if not pure.name.lower().endswith(_H5_TEXT_SUFFIXES):
+                        continue
+                    if scanned_files >= MAX_SDK_ARCHIVE_TEXT_FILES or scanned_bytes >= MAX_SDK_ARCHIVE_TEXT_BYTES:
+                        continue
+                    remaining = min(MAX_SDK_TEXT_FILE_BYTES, MAX_SDK_ARCHIVE_TEXT_BYTES - scanned_bytes)
+                    try:
+                        with zf.open(info, "r") as src:
+                            hits = _scan_stream_for_markers(src, H5_SDK_MARKERS, max_bytes=remaining)
+                        found.update(hits)
+                        scanned_files += 1
+                        scanned_bytes += min(max(0, int(info.file_size)), remaining)
+                    except Exception:
+                        continue
+        elif runtime_kind == "win_exe":
+            if lower_name.endswith(".exe"):
+                with open(file_path, "rb") as handle:
+                    found.update(_scan_stream_for_markers(handle, NATIVE_SDK_MARKERS, include_utf16le=True))
+            elif lower_name.endswith(".zip") and zipfile.is_zipfile(file_path):
+                scanned_bytes = 0
+                with zipfile.ZipFile(file_path, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        member_name = _decode_zip_filename(info)
+                        pure = PurePosixPath(member_name.replace("\\", "/"))
+                        if _is_ignored_archive_path(pure):
+                            continue
+                        if pure.name.lower() == SDK_MARKER_FILE:
+                            found.add(SDK_MARKER_FILE)
+                            continue
+                        name_low = pure.name.lower()
+                        if not name_low.endswith(_WIN_ZIP_SCAN_SUFFIXES):
+                            continue
+                        if scanned_bytes >= MAX_SDK_SCAN_BYTES:
+                            continue
+                        cap = MAX_SDK_SCAN_BYTES - scanned_bytes
+                        is_bin = name_low.endswith((".exe", ".dll"))
+                        per_file_cap = min(cap, 16 * 1024 * 1024 if is_bin else MAX_SDK_TEXT_FILE_BYTES)
+                        try:
+                            with zf.open(info, "r") as src:
+                                hits = _scan_stream_for_markers(
+                                    src,
+                                    NATIVE_SDK_MARKERS,
+                                    include_utf16le=is_bin,
+                                    max_bytes=per_file_cap,
+                                )
+                            found.update(hits)
+                            scanned_bytes += min(max(0, int(info.file_size)), per_file_cap)
+                        except Exception:
+                            continue
+        elif runtime_kind == "linux_bin":
+            if lower_name.endswith((".tar.gz", ".tgz")):
+                scanned_bytes = 0
+                with tarfile.open(file_path, "r:*") as tf:
+                    for member in tf.getmembers():
+                        if not member.isfile() or member.issym() or member.islnk():
+                            continue
+                        pure = PurePosixPath(member.name.replace("\\", "/"))
+                        if _is_ignored_archive_path(pure):
+                            continue
+                        if pure.name.lower() == SDK_MARKER_FILE:
+                            found.add(SDK_MARKER_FILE)
+                            continue
+                        name_low = pure.name.lower()
+                        if not ((member.mode & 0o111) or name_low.endswith(_LINUX_TAR_SCAN_SUFFIXES)):
+                            continue
+                        if scanned_bytes >= MAX_SDK_SCAN_BYTES:
+                            continue
+                        per_file_cap = min(MAX_SDK_SCAN_BYTES - scanned_bytes, 16 * 1024 * 1024)
+                        try:
+                            src = tf.extractfile(member)
+                            if src is None:
+                                continue
+                            with src:
+                                hits = _scan_stream_for_markers(src, NATIVE_SDK_MARKERS, max_bytes=per_file_cap)
+                            found.update(hits)
+                            scanned_bytes += min(max(0, int(member.size)), per_file_cap)
+                        except Exception:
+                            continue
+            else:
+                with open(file_path, "rb") as handle:
+                    found.update(_scan_stream_for_markers(handle, NATIVE_SDK_MARKERS))
+    except Exception:
+        pass
+    return _build_sdk_detection_result(found, runtime_kind)

@@ -87,4 +87,61 @@ describe('WebAppHostView cross-origin bridge and L2 task drawer', () => {
     expect(wrapper.text()).toContain('result.vtp')
     expect(wrapper.text()).toContain('3D 预览')
   })
+
+  it('keeps L1 drawer closed until trusted iframe postMessage handshake upgrades app to L2', async () => {
+    const postSpy = vi.spyOn(http, 'post').mockImplementation(async (url: string) => {
+      if (url === '/api/app-sdk/v1/auth/issue-launch-code') {
+        return {
+          data: {
+            app_id: 21,
+            app_name: '自动识别H5',
+            business_category: 'simulation_app',
+            runtime_kind: 'static_h5',
+            integration_tier: 'tier1_launch',
+            sdk_mode: 'auto',
+            sdk_status: 'l1_only',
+            open_mode: 'embedded',
+            launch_url: 'http://10.0.9.93:8881/auto/v1.0.0/index.html',
+            target_origin: 'http://10.0.9.93:8881',
+          },
+        } as never
+      }
+      return { data: { upgraded: true } } as never
+    })
+    vi.spyOn(http, 'get').mockResolvedValue({ data: { items: [] } } as never)
+
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/apps/21/run')
+    await router.isReady()
+
+    const wrapper = mount(WebAppHostView, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-task-lifecycle-drawer"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('L1 轻量打开')
+
+    const frameEl = wrapper.get('iframe').element as HTMLIFrameElement
+    // Untrusted origin must not upgrade
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'http://evil.example.test',
+        source: frameEl.contentWindow,
+        data: { channel: 'nercar-app-sdk-v1', type: 'request', id: 'req_bad', action: 'init', payload: {} },
+      }),
+    )
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-task-lifecycle-drawer"]').exists()).toBe(false)
+
+    // Trusted origin init upgrades UI and calls sdk-verified endpoint
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'http://10.0.9.93:8881',
+        source: frameEl.contentWindow,
+        data: { channel: 'nercar-app-sdk-v1', type: 'request', id: 'req_ok', action: 'init', payload: {} },
+      }),
+    )
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-task-lifecycle-drawer"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('L2 SDK 受控')
+    expect(postSpy).toHaveBeenCalledWith('/api/app-sdk/v1/apps/21/sdk-verified')
+  })
 })

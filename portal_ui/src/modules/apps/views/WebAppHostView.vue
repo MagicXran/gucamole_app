@@ -6,13 +6,13 @@
         <strong>{{ launchCtx?.app_name || '加载应用中...' }}</strong>
         <UiStatusBadge
           v-if="launchCtx"
-          :label="launchCtx.integration_tier === 'tier2_sdk' ? 'L2 SDK 受控' : 'L1 轻量打开'"
-          :tone="launchCtx.integration_tier === 'tier2_sdk' ? 'info' : 'neutral'"
+          :label="hostBadgeLabel"
+          :tone="hostBadgeTone"
         />
       </div>
       <div class="app-host__right">
         <button
-          v-if="launchCtx?.integration_tier === 'tier2_sdk' || launchCtx?.runtime_kind === 'linux_bin'"
+          v-if="isSdkDrawerCapable"
           type="button"
           class="ui-btn ui-btn--primary"
           data-testid="toggle-task-drawer"
@@ -135,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
@@ -148,8 +148,11 @@ const SDK_CHANNEL = 'nercar-app-sdk-v1'
 type LaunchContext = {
   app_id: number
   app_name: string
+  business_category?: string
   runtime_kind: string
   integration_tier: string
+  sdk_mode?: string
+  sdk_status?: string
   open_mode: string
   launch_url: string
   target_origin: string
@@ -174,9 +177,59 @@ const frameRef = ref<HTMLIFrameElement | null>(null)
 const launchCtx = ref<LaunchContext | null>(null)
 const errorMessage = ref('')
 const drawerOpen = ref(false)
+const runtimeSdkVerified = ref(false)
 const tasks = ref<TaskRow[]>([])
 const activeDetail = ref<TaskDetail | null>(null)
 let taskPollTimer: ReturnType<typeof setInterval> | null = null
+let sdkVerifyReported = false
+
+const isSdkDrawerCapable = computed(() => {
+  if (!launchCtx.value) return false
+  return (
+    runtimeSdkVerified.value ||
+    launchCtx.value.integration_tier === 'tier2_sdk' ||
+    launchCtx.value.sdk_status === 'l2_verified' ||
+    launchCtx.value.runtime_kind === 'linux_bin'
+  )
+})
+
+const hostBadgeLabel = computed(() => {
+  if (runtimeSdkVerified.value || launchCtx.value?.sdk_status === 'l2_verified') return 'L2 SDK 受控'
+  if (launchCtx.value?.integration_tier === 'tier2_sdk' || launchCtx.value?.sdk_status === 'l2_detected') return 'L2 SDK 待验'
+  return 'L1 轻量打开'
+})
+
+const hostBadgeTone = computed<'info' | 'neutral' | 'success'>(() => {
+  if (runtimeSdkVerified.value || launchCtx.value?.sdk_status === 'l2_verified') return 'success'
+  if (launchCtx.value?.integration_tier === 'tier2_sdk' || launchCtx.value?.sdk_status === 'l2_detected') return 'info'
+  return 'neutral'
+})
+
+function ensureTaskPolling() {
+  if (taskPollTimer) return
+  drawerOpen.value = true
+  void loadTasks()
+  taskPollTimer = setInterval(() => {
+    void loadTasks()
+    if (activeDetail.value?.task_id) {
+      void openTaskDetail(activeDetail.value.task_id)
+    }
+  }, 3000)
+}
+
+function activateRuntimeSdkIfAllowed() {
+  if (!launchCtx.value) return
+  if (launchCtx.value.business_category === 'compute_tool') return
+  if (launchCtx.value.sdk_mode === 'disabled') return
+  runtimeSdkVerified.value = true
+  ensureTaskPolling()
+  if (!sdkVerifyReported) {
+    sdkVerifyReported = true
+    void http.post(`/api/app-sdk/v1/apps/${appId}/sdk-verified`).catch(() => {
+      // ignore non-blocking status upgrade failure
+    })
+  }
+}
 
 async function relaunchWinExe() {
   const popup = window.open('', '_blank')
@@ -245,8 +298,10 @@ async function handleBridgeMessage(event: MessageEvent) {
   try {
     const p = msg.payload || {}
     if (msg.action === 'init') {
+      activateRuntimeSdkIfAllowed()
       reply(true, { app_id: appId, sdk_version: '1.0.0' })
     } else if (msg.action === 'task.create') {
+      activateRuntimeSdkIfAllowed()
       const res = await http.post('/api/app-sdk/v1/tasks', { ...p, app_id: appId })
       await loadTasks()
       reply(true, res.data)
@@ -284,15 +339,12 @@ onMounted(async () => {
   try {
     const res = await http.post<LaunchContext>('/api/app-sdk/v1/auth/issue-launch-code', { app_id: appId })
     launchCtx.value = res.data
-    if (res.data.integration_tier === 'tier2_sdk' || res.data.runtime_kind === 'linux_bin') {
-      drawerOpen.value = true
-      await loadTasks()
-      taskPollTimer = setInterval(() => {
-        void loadTasks()
-        if (activeDetail.value?.task_id) {
-          void openTaskDetail(activeDetail.value.task_id)
-        }
-      }, 3000)
+    if (
+      res.data.integration_tier === 'tier2_sdk' ||
+      res.data.sdk_status === 'l2_verified' ||
+      res.data.runtime_kind === 'linux_bin'
+    ) {
+      ensureTaskPolling()
     }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '无法获取应用启动上下文'

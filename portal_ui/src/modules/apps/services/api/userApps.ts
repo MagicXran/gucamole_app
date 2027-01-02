@@ -481,7 +481,12 @@ export function getUserAppCredentials(appId: number) {
 }
 
 export function rotateUserAppCredentials(appId: number) {
-  return http.post<{ client_id: string; client_secret: string }>(`/api/user-apps/${appId}/credentials/rotate`)
+  return http.post<{
+    client_id: string
+    client_secret: string
+    sdk_status?: string
+    sdk_detection_source?: string
+  }>(`/api/user-apps/${appId}/credentials/rotate`)
 }
 
 export function rejectAdminUserApp(appId: number, reason: string) {

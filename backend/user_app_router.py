@@ -102,7 +102,8 @@ user_app_service = UserAppService(
 class UserAppDraftCreateRequest(BaseModel):
     business_category: Literal["simulation_resource", "simulation_app", "compute_tool"]
     runtime_kind: Literal["static_h5", "external_web", "win_exe", "linux_bin", "remote_instance"]
-    integration_tier: Literal["tier1_launch", "tier2_sdk"] = "tier1_launch"
+    integration_tier: Optional[Literal["tier1_launch", "tier2_sdk"]] = None
+    sdk_mode: Optional[Literal["auto", "disabled", "enabled"]] = None
     name: str = Field(..., min_length=2, max_length=64)
     app_code: str = Field(default="", max_length=48)
     version: str = Field(default="1.0.0", max_length=64)
@@ -121,6 +122,7 @@ class UserAppDraftUpdateRequest(BaseModel):
     version: Optional[str] = Field(default=None, max_length=64)
     visibility: Optional[Literal["private", "department", "public"]] = None
     integration_tier: Optional[Literal["tier1_launch", "tier2_sdk"]] = None
+    sdk_mode: Optional[Literal["auto", "disabled", "enabled"]] = None
     summary: Optional[str] = Field(default=None, max_length=500)
     manual_md: Optional[str] = Field(default=None, max_length=20000)
     entry_file: Optional[str] = Field(default=None, max_length=500)
@@ -648,11 +650,26 @@ def rotate_app_credentials(app_id: int, request: Request, user: UserInfo = Depen
         raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在"})
     if not user.is_admin and int(app_row.get("owner_user_id") or 0) != user.user_id:
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "仅作者或管理员可重置 SDK 凭证"})
-    if str(app_row.get("integration_tier") or "") != "tier2_sdk":
-        raise HTTPException(status_code=400, detail={"code": "not_tier2_sdk", "message": "仅 L2 SDK 应用支持签发凭证"})
+    if str(app_row.get("business_category") or "") == "compute_tool":
+        raise HTTPException(status_code=400, detail={"code": "compute_tool_l1_only", "message": "仿真计算工具仅支持 L1 轻量打开，不支持签发 SDK 凭证"})
+    if str(app_row.get("sdk_mode") or "auto") == "disabled":
+        raise HTTPException(status_code=400, detail={"code": "sdk_disabled", "message": "该应用已设置为强制纯 L1 模式，请先切回自动识别或启用 SDK 后再签发凭证"})
     from backend.app_sdk_gateway_router import gateway_service
 
     creds = gateway_service.rotate_credentials(app_id)
+    next_status = str(app_row.get("sdk_status") or "l1_only")
+    next_source = str(app_row.get("sdk_detection_source") or "none")
+    if next_status == "l1_only":
+        next_status = "l2_detected"
+    if next_source == "none":
+        next_source = "credentials"
+    app_repo.update_app(
+        app_id,
+        {
+            "sdk_status": next_status,
+            "sdk_detection_source": next_source,
+        },
+    )
     log_action(
         user.user_id,
         user.username,
@@ -662,7 +679,7 @@ def rotate_app_credentials(app_id: int, request: Request, user: UserInfo = Depen
         str(app_row["name"]),
         ip_address=get_client_ip(request),
     )
-    return creds
+    return {**creds, "sdk_status": next_status, "sdk_detection_source": next_source}
 
 
 @router.get("/{app_id}/versions/{version_id}/package")

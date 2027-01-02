@@ -15,6 +15,7 @@ from backend.package_inspector import (
     AUTO_HUB_SENTINEL,
     PackageInspectionError,
     compute_file_sha256,
+    detect_sdk_in_package,
     generate_multi_tool_hub_html,
     inspect_elf_bytes,
     inspect_pe_file,
@@ -61,6 +62,9 @@ def build_generated_runtime_descriptor(app: dict[str, Any], version: dict[str, A
         "business_category": app.get("business_category"),
         "runtime_kind": app.get("runtime_kind"),
         "integration_tier": app.get("integration_tier"),
+        "sdk_mode": app.get("sdk_mode", "auto"),
+        "sdk_status": app.get("sdk_status", "l1_only"),
+        "sdk_detection_source": app.get("sdk_detection_source", "none"),
         "version": version.get("version"),
         "entry_file": version.get("entry_file") or "",
         "entry_url": version.get("normalized_entry_url") or "",
@@ -80,6 +84,55 @@ def _validate_runtime_combination(business_category: str, runtime_kind: str) -> 
             "invalid_runtime_for_category",
             f"分类 {business_category} 不支持运行形态 {runtime_kind}",
         )
+
+
+def resolve_sdk_state(
+    *,
+    business_category: str,
+    sdk_mode: str | None,
+    legacy_integration_tier: str | None,
+    detection: dict[str, Any] | None = None,
+    existing_sdk_status: str = "l1_only",
+    existing_detection_source: str = "none",
+) -> tuple[str, str, str, str]:
+    """统一收敛 SDK 配置意图与观测状态，返回 (sdk_mode, integration_tier, sdk_status, sdk_detection_source)。"""
+    raw_mode = str(sdk_mode).strip() if sdk_mode is not None and str(sdk_mode).strip() else None
+    raw_tier = str(legacy_integration_tier).strip() if legacy_integration_tier is not None and str(legacy_integration_tier).strip() else None
+
+    if raw_tier is not None and raw_tier not in {"tier1_launch", "tier2_sdk"}:
+        raise DomainError(400, "invalid_integration_tier", "接入层级必须是 tier1_launch 或 tier2_sdk")
+    if raw_mode is not None and raw_mode not in {"auto", "disabled", "enabled"}:
+        raise DomainError(400, "invalid_sdk_mode", "SDK 接入策略必须是 auto、disabled 或 enabled")
+
+    if business_category == "compute_tool":
+        if raw_mode == "enabled" or raw_tier == "tier2_sdk":
+            raise DomainError(400, "compute_tool_l1_only", "仿真计算工具仅支持 L1 轻量打开，不涉及 L2 SDK 深度接入")
+        return "disabled", "tier1_launch", "l1_only", "none"
+
+    if raw_mode is None:
+        raw_mode = "enabled" if raw_tier == "tier2_sdk" else "auto"
+
+    if raw_mode == "disabled":
+        return "disabled", "tier1_launch", "l1_only", "none"
+
+    if raw_mode == "enabled":
+        if existing_sdk_status == "l2_verified":
+            return "enabled", "tier2_sdk", "l2_verified", existing_detection_source or "runtime"
+        src = existing_detection_source if existing_detection_source in {"credentials", "auto_inspect"} else "manual"
+        return "enabled", "tier2_sdk", "l2_detected", src
+
+    # raw_mode == "auto"
+    if detection and detection.get("detected"):
+        if existing_sdk_status == "l2_verified":
+            return "auto", "tier2_sdk", "l2_verified", existing_detection_source or "runtime"
+        return "auto", "tier2_sdk", "l2_detected", "auto_inspect"
+    if existing_sdk_status == "l2_verified":
+        return "auto", "tier2_sdk", "l2_verified", existing_detection_source or "runtime"
+    if existing_detection_source == "credentials":
+        return "auto", "tier2_sdk", "l2_detected", "credentials"
+    if detection is None and existing_detection_source == "auto_inspect":
+        return "auto", "tier2_sdk", "l2_detected", "auto_inspect"
+    return "auto", "tier1_launch", "l1_only", "none"
 
 
 def _validate_and_normalize_form_config(
@@ -259,6 +312,7 @@ class UserAppService:
             "suggested_entry": "",
             "binary_info": None,
             "needed_libraries": [],
+            "sdk_detection": None,
         }
         try:
             if runtime_kind == "static_h5":
@@ -308,6 +362,7 @@ class UserAppService:
         except PackageInspectionError as exc:
             raise DomainError(400, "package_inspection_failed", str(exc)) from exc
 
+        inspection["sdk_detection"] = detect_sdk_in_package(file_path, original_filename, runtime_kind)
         return inspection
 
     def _check_dedup_constraints(
@@ -455,6 +510,20 @@ class UserAppService:
         )
         return {"duplicate": bool(dup), "existing_name": dup["name"] if dup else None}
 
+    def _locate_staged_package(self, staged_token: str | None) -> Path | None:
+        if not staged_token:
+            return None
+        clean_token = str(staged_token).strip()
+        if not clean_token.isalnum():
+            raise DomainError(400, "invalid_upload_token", "上传暂存令牌非法")
+        candidates = [
+            p for p in self.staging_dir.glob(f"{clean_token}.*")
+            if p.suffix.lower() not in {".meta", ".part"}
+        ]
+        if not candidates:
+            raise DomainError(404, "staged_upload_not_found", "上传暂存文件已失效，请重新上传")
+        return candidates[0]
+
     def create_draft(
         self,
         *,
@@ -463,12 +532,22 @@ class UserAppService:
     ) -> dict[str, Any]:
         category = str(payload.get("business_category") or "").strip()
         runtime_kind = str(payload.get("runtime_kind") or "").strip()
-        integration_tier = str(payload.get("integration_tier") or "tier1_launch").strip()
-        if integration_tier not in {"tier1_launch", "tier2_sdk"}:
-            raise DomainError(400, "invalid_integration_tier", "接入层级必须是 tier1_launch 或 tier2_sdk")
-        if category == "compute_tool" and integration_tier != "tier1_launch":
-            raise DomainError(400, "compute_tool_l1_only", "仿真计算工具仅支持 L1 轻量打开，不涉及 L2 SDK 深度接入")
         _validate_runtime_combination(category, runtime_kind)
+
+        staged_token = payload.get("staged_upload_token")
+        staged_file = self._locate_staged_package(staged_token) if staged_token else None
+        raw_sdk_mode = payload.get("sdk_mode")
+        raw_tier = payload.get("integration_tier")
+        detection: dict[str, Any] | None = None
+        if category != "compute_tool" and staged_file is not None and (raw_sdk_mode in (None, "auto")):
+            detection = detect_sdk_in_package(staged_file, staged_file.name, runtime_kind)
+
+        sdk_mode, integration_tier, sdk_status, sdk_detection_source = resolve_sdk_state(
+            business_category=category,
+            sdk_mode=raw_sdk_mode,
+            legacy_integration_tier=raw_tier,
+            detection=detection,
+        )
 
         name = str(payload.get("name") or "").strip()
         if len(name) < 2 or len(name) > 64:
@@ -500,7 +579,6 @@ class UserAppService:
         package_rel_path = payload.get("package_rel_path")
         package_sha256 = payload.get("package_sha256")
         package_size_bytes = payload.get("package_size_bytes")
-        staged_token = payload.get("staged_upload_token")
 
         with self._repo.dedup_lock() as conn:
             try:
@@ -538,6 +616,9 @@ class UserAppService:
                     "business_category": category,
                     "runtime_kind": runtime_kind,
                     "integration_tier": integration_tier,
+                    "sdk_mode": sdk_mode,
+                    "sdk_status": sdk_status,
+                    "sdk_detection_source": sdk_detection_source,
                     "visibility": visibility,
                     "icon": icon if not icon.lower().startswith("<svg") else "custom-svg",
                     "summary": summary,
@@ -606,9 +687,22 @@ class UserAppService:
         except PackageInspectionError as exc:
             raise DomainError(400, "invalid_version", str(exc)) from exc
 
-        next_tier = str(payload.get("integration_tier") or app_row["integration_tier"])
-        if str(app_row["business_category"]) == "compute_tool" and next_tier != "tier1_launch":
-            raise DomainError(400, "compute_tool_l1_only", "仿真计算工具仅支持 L1 轻量打开，不涉及 L2 SDK 深度接入")
+        staged_token = payload.get("staged_upload_token")
+        staged_file = self._locate_staged_package(staged_token) if staged_token else None
+        raw_sdk_mode = payload.get("sdk_mode") if payload.get("sdk_mode") is not None else app_row.get("sdk_mode")
+        raw_tier = payload.get("integration_tier")
+        detection: dict[str, Any] | None = None
+        if str(app_row["business_category"]) != "compute_tool" and staged_file is not None and raw_sdk_mode in (None, "auto"):
+            detection = detect_sdk_in_package(staged_file, staged_file.name, str(app_row["runtime_kind"]))
+
+        next_sdk_mode, next_tier, next_sdk_status, next_detection_source = resolve_sdk_state(
+            business_category=str(app_row["business_category"]),
+            sdk_mode=raw_sdk_mode,
+            legacy_integration_tier=raw_tier,
+            detection=detection,
+            existing_sdk_status=str(app_row.get("sdk_status") or "l1_only"),
+            existing_detection_source=str(app_row.get("sdk_detection_source") or "none"),
+        )
 
         entry_file, norm_entry_url, norm_form_cfg = _validate_and_normalize_form_config(
             runtime_kind=str(app_row["runtime_kind"]),
@@ -620,7 +714,6 @@ class UserAppService:
         package_rel_path = version_row.get("package_rel_path")
         package_sha256 = version_row.get("package_sha256")
         package_size_bytes = version_row.get("package_size_bytes")
-        staged_token = payload.get("staged_upload_token")
         if staged_token:
             package_rel_path, package_sha256, package_size_bytes, entry_file = self._promote_staged_package(
                 staged_token=staged_token,
@@ -659,13 +752,15 @@ class UserAppService:
             app_fields: dict[str, Any] = {
                 "name": next_name,
                 "normalized_name": normalize_app_name(next_name),
+                "integration_tier": next_tier,
+                "sdk_mode": next_sdk_mode,
+                "sdk_status": next_sdk_status,
+                "sdk_detection_source": next_detection_source,
             }
             if payload.get("summary") is not None:
                 app_fields["summary"] = str(payload["summary"]).strip()[:500]
             if payload.get("visibility") in {"private", "department", "public"}:
                 app_fields["visibility"] = payload["visibility"]
-            if payload.get("integration_tier") in {"tier1_launch", "tier2_sdk"}:
-                app_fields["integration_tier"] = payload["integration_tier"]
             updated_app = self._repo.update_app(app_id, app_fields, conn=conn)
         return {"app": updated_app, "editing_version": updated_ver}
 

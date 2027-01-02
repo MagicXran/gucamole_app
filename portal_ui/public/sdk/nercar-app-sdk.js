@@ -3,6 +3,7 @@
   'use strict'
 
   const CHANNEL = 'nercar-app-sdk-v1'
+  const SDK_MARKER = 'NERCAR_SDK_V1_MARKER'
   let reqCounter = 1
   const pending = new Map()
   const cancelListeners = new Set()
@@ -43,6 +44,7 @@
 
   global.NercarAppSDK = {
     version: '1.0.0',
+    marker: SDK_MARKER,
     init(options) {
       if (options && options.hostOrigin) hostOrigin = options.hostOrigin
       return send('init', {})

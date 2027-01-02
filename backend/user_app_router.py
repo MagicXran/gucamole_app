@@ -830,21 +830,22 @@ async def launch_user_app(
                                     size_bytes=dest.stat().st_size,
                                 )
                     detail = gateway_service.get_task_detail_for_user(task_id, user_id=user.user_id, is_admin=True)
-                    if str(detail.get("status") or "") not in {"succeeded", "failed", "cancelled"}:
-                        if exit_code == 0:
-                            gateway_service.complete_task(
-                                task_id,
-                                app_id=app_id,
-                                user_id=user.user_id,
-                                result_summary={"exit_code": 0, "node_key": decision.node.node_key},
-                            )
-                        else:
-                            gateway_service.fail_task(
-                                task_id,
-                                app_id=app_id,
-                                user_id=user.user_id,
-                                error_message=f"Linux 容器退出码 {exit_code}",
-                            )
+                    if detail.get("cancel_requested") or str(detail.get("status") or "") in {"succeeded", "failed", "cancelled"}:
+                        pass
+                    elif exit_code == 0:
+                        gateway_service.complete_task(
+                            task_id,
+                            app_id=app_id,
+                            user_id=user.user_id,
+                            result_summary={"exit_code": 0, "node_key": decision.node.node_key},
+                        )
+                    else:
+                        gateway_service.fail_task(
+                            task_id,
+                            app_id=app_id,
+                            user_id=user.user_id,
+                            error_message=f"Linux 容器退出码 {exit_code}",
+                        )
                 finally:
                     execution_node_service.release_lease(lease_id, status="released" if exit_code == 0 else "failed")
 

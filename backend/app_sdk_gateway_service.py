@@ -537,12 +537,12 @@ class AppSdkGatewayService:
 
             lease = execution_node_service.get_running_lease_by_task(task_id)
             if lease and lease.get("container_name"):
-                linux_container_runner.stop_and_remove_container(str(lease["container_name"]))
-                execution_node_service.release_lease(int(lease["id"]), status="released")
                 self._db.execute_update(
                     "UPDATE platform_task SET status = 'cancelled', stage_label = '已取消', ended_at = NOW() WHERE task_id = %(tid)s",
                     {"tid": task_id},
                 )
+                linux_container_runner.stop_and_remove_container(str(lease["container_name"]))
+                execution_node_service.release_lease(int(lease["id"]), status="released")
                 container_killed = True
         except Exception:
             container_killed = False

@@ -232,9 +232,16 @@ class UserAppService:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def inspect_uploaded_package(self, file_path: Path, original_filename: str, runtime_kind: str) -> dict[str, Any]:
+    def inspect_uploaded_package(
+        self,
+        file_path: Path,
+        original_filename: str,
+        runtime_kind: str,
+        *,
+        precomputed_sha256: str | None = None,
+    ) -> dict[str, Any]:
         """对上传暂存文件执行魔数校验、ZipSlip 防护与入口文件自动探测。"""
-        sha256 = compute_file_sha256(file_path)
+        sha256 = precomputed_sha256 or compute_file_sha256(file_path)
         size_bytes = file_path.stat().st_size
         lower_name = original_filename.lower()
         inspection: dict[str, Any] = {
@@ -365,7 +372,10 @@ class UserAppService:
         clean_token = str(staged_token).strip()
         if not clean_token.isalnum():
             raise DomainError(400, "invalid_upload_token", "上传暂存令牌非法")
-        candidates = list(self.staging_dir.glob(f"{clean_token}.*"))
+        candidates = [
+            p for p in self.staging_dir.glob(f"{clean_token}.*")
+            if p.suffix.lower() not in {".meta", ".part"}
+        ]
         if not candidates:
             raise DomainError(404, "staged_upload_not_found", "上传暂存文件已失效，请重新上传")
         staged_file = candidates[0]
@@ -388,19 +398,31 @@ class UserAppService:
                 hub_html = generate_multi_tool_hub_html(app_name, zip_info["html_entries"])
                 (target_dir / AUTO_HUB_FILENAME).write_text(hub_html, encoding="utf-8")
                 resolved_entry = AUTO_HUB_FILENAME
+            try:
+                staged_file.unlink(missing_ok=True)
+            except OSError:
+                pass
         elif runtime_kind == "win_exe" and staged_file.suffix.lower() == ".zip":
             safe_extract_zip(staged_file, target_dir)
+            bundle_dest = target_dir / ".portal_bundle.zip"
+            try:
+                os.replace(staged_file, bundle_dest)
+            except OSError:
+                shutil.move(str(staged_file), str(bundle_dest))
         else:
             dest_name = Path(entry_file).name if entry_file else staged_file.name
             dest_file = target_dir / dest_name
-            shutil.copy2(staged_file, dest_file)
+            try:
+                os.replace(staged_file, dest_file)
+            except OSError:
+                shutil.move(str(staged_file), str(dest_file))
             if runtime_kind == "linux_bin":
                 try:
                     os.chmod(dest_file, 0o755)
                 except OSError:
                     pass
         try:
-            staged_file.unlink(missing_ok=True)
+            (self.staging_dir / f"{clean_token}.meta").unlink(missing_ok=True)
         except OSError:
             pass
         return target_rel, sha256, size_bytes, resolved_entry
@@ -926,3 +948,21 @@ class UserAppService:
             self._repo.mark_version_purged(int(row["id"]))
             purged += 1
         return purged
+
+    def cleanup_stale_staging_files(self, max_age_hours: int = 24) -> int:
+        """清理超时未提交的暂存上传包与分片元数据，防止 _staging 目录膨胀。"""
+        staging = self._packages_root / "_staging"
+        if not staging.is_dir():
+            return 0
+        cutoff = datetime.now().timestamp() - max(1, int(max_age_hours)) * 3600
+        removed = 0
+        for item in list(staging.iterdir()):
+            if not item.is_file():
+                continue
+            try:
+                if item.stat().st_mtime < cutoff:
+                    item.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+        return removed

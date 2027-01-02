@@ -84,6 +84,15 @@ class FakeUserAppRepo:
         ver = self.versions.get(version_id)
         return dict(ver) if ver else None
 
+    def list_app_versions(self, app_id: int, *, include_archived: bool = True):
+        out = [
+            dict(v)
+            for v in self.versions.values()
+            if v["app_id"] == app_id and (include_archived or v["review_status"] != "archived")
+        ]
+        out.sort(key=lambda r: r["id"], reverse=True)
+        return out
+
     def create_app(self, payload: dict, *, conn=None):
         aid = self._next_app_id
         self._next_app_id += 1
@@ -338,3 +347,129 @@ def test_compute_tool_rejects_tier2_sdk(tmp_path: Path):
         )
     assert exc.value.status_code == 400
     assert exc.value.code == "compute_tool_l1_only"
+
+
+def test_chunked_upload_instant_hit_and_signed_runtime_package_pull(tmp_path: Path, monkeypatch):
+    import asyncio
+    import os
+    import struct
+    import httpx
+    from fastapi import FastAPI
+
+    import backend.user_app_router as uar
+    from backend.models import UserInfo
+
+    repo = FakeUserAppRepo()
+    svc = UserAppService(repo=repo, policy_service=FakePolicyService(), packages_root=tmp_path)
+    monkeypatch.setattr(uar, "app_repo", repo)
+    monkeypatch.setattr(uar, "user_app_service", svc)
+
+    app = FastAPI()
+    app.include_router(uar.router)
+    app.dependency_overrides[uar.get_current_user] = lambda: UserInfo(
+        user_id=7, username="dev", display_name="Dev", is_admin=True
+    )
+
+    # Minimal valid x64 PE bytes
+    pe = bytearray(2048)
+    pe[0:2] = b"MZ"
+    struct.pack_into("<I", pe, 0x3C, 0x40)
+    pe[0x40:0x44] = b"PE\x00\x00"
+    struct.pack_into("<H", pe, 0x44, 0x8664)
+    pe_bytes = bytes(pe)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Init chunked upload
+            r_init = await client.post(
+                "/api/user-apps/upload/init",
+                json={
+                    "runtime_kind": "win_exe",
+                    "filename": "Solver.exe",
+                    "size_bytes": len(pe_bytes),
+                    "fast_fingerprint": "fp-demo-1",
+                },
+            )
+            assert r_init.status_code == 200
+            upload_id = r_init.json()["upload_id"]
+            assert r_init.json()["offset"] == 0
+            assert r_init.json()["already_complete"] is False
+
+            # 2. Upload in 2 chunks
+            r_c1 = await client.post(
+                "/api/user-apps/upload/chunk",
+                data={"upload_id": upload_id, "offset": "0"},
+                files={"chunk": ("Solver.exe", pe_bytes[:1024], "application/octet-stream")},
+            )
+            assert r_c1.status_code == 200
+            assert r_c1.json()["offset"] == 1024
+            assert r_c1.json()["complete"] is False
+
+            r_c2 = await client.post(
+                "/api/user-apps/upload/chunk",
+                data={"upload_id": upload_id, "offset": "1024"},
+                files={"chunk": ("Solver.exe", pe_bytes[1024:], "application/octet-stream")},
+            )
+            assert r_c2.status_code == 200
+            assert r_c2.json()["complete"] is True
+
+            # 3. Complete & inspect
+            r_done = await client.post("/api/user-apps/upload/complete", json={"upload_id": upload_id})
+            assert r_done.status_code == 200
+            body = r_done.json()
+            assert body["staged_upload_token"] == upload_id
+            assert body["suggested_entry"] == "Solver.exe"
+            assert body["binary_info"]["arch"] == "x64"
+
+            # 4. Second init with same fingerprint -> instant hit!
+            r_hit = await client.post(
+                "/api/user-apps/upload/init",
+                json={
+                    "runtime_kind": "win_exe",
+                    "filename": "Solver.exe",
+                    "size_bytes": len(pe_bytes),
+                    "fast_fingerprint": "fp-demo-1",
+                },
+            )
+            assert r_hit.status_code == 200
+            assert r_hit.json()["already_complete"] is True
+            assert r_hit.json()["staged_upload_token"] == upload_id
+
+            # 5. Promote & approve -> signed runtime-packages pull succeeds, bad token fails 403
+            created = svc.create_draft(
+                owner_user_id=7,
+                payload={
+                    "business_category": "simulation_app",
+                    "runtime_kind": "win_exe",
+                    "integration_tier": "tier1_launch",
+                    "name": "ChunkedSolver",
+                    "version": "1.0.0",
+                    "entry_file": "Solver.exe",
+                    "staged_upload_token": upload_id,
+                },
+            )
+            app_id = int(created["app"]["id"])
+            app_code = str(created["app"]["app_code"])
+            svc.submit_for_review(app_id, actor_id=7, is_admin=True)
+            svc.admin_approve(app_id, publish_immediately=True, admin_user_id=7)
+
+            sha = created["editing_version"]["package_sha256"]
+            good_tok = uar.create_runtime_package_token(app_code, "1.0.0", sha)
+            r_pull = await client.get(f"/api/user-apps/runtime-packages/{good_tok}/{app_code}/1.0.0")
+            assert r_pull.status_code == 200
+            assert r_pull.content == pe_bytes
+            assert r_pull.headers.get("x-package-sha256") == sha
+
+            r_bad = await client.get(f"/api/user-apps/runtime-packages/9999999999.{'a' * 32}/{app_code}/1.0.0")
+            assert r_bad.status_code == 403
+
+            # 6. Staging cleanup removes old files only
+            old_file = svc.staging_dir / "old_leftover.exe"
+            old_file.write_bytes(b"123")
+            old_ts = 1000000000
+            os.utime(old_file, (old_ts, old_ts))
+            assert svc.cleanup_stale_staging_files(max_age_hours=24) >= 1
+            assert not old_file.exists()
+
+    asyncio.run(_run())

@@ -80,6 +80,7 @@ def _run_upload_cleanup() -> None:
         from backend.user_app_router import user_app_service
 
         user_app_service.purge_superseded_packages()
+        user_app_service.cleanup_stale_staging_files()
     except Exception:
         logger.exception("清理已替换旧版仿真 App 包异常")
 

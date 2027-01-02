@@ -316,9 +316,10 @@ class UserAppRemoteAppStrategy(LaunchPolicyStrategy):
             raise VscodePolicyError(f"自研应用受控宿主缺少固定别名 {self.RUNNER_ALIAS}，已阻止回退")
         args = self._validate_args(str(app.get("remote_app_args") or ""))
         args = args.replace("{user_id}", str(int(ctx.user_id))).replace("{drive_name}", str(ctx.drive_name))
+        remote_app_dir = normalize_remote_app_dir(remote_app, str(app.get("remote_app_dir") or ""))
         return ResolvedLaunchParams(
             remote_app=remote_app,
-            remote_app_dir="",
+            remote_app_dir=remote_app_dir,
             remote_app_args=args,
             disable_copy=bool(app.get("disable_copy", 0)),
             disable_paste=bool(app.get("disable_paste", 0)),

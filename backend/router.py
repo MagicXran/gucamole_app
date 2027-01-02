@@ -6,7 +6,9 @@ import logging
 import os
 import re
 import uuid
+from pathlib import Path
 from typing import Any, List
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 
@@ -136,12 +138,34 @@ def _resolve_userapp_rds_template() -> dict[str, Any] | None:
         return None
 
 
+def resolve_portal_package_base_url(
+    *,
+    request_scheme: str | None = None,
+    request_host: str | None = None,
+) -> str:
+    """解析 Windows RDS 宿主回连门户拉取应用包的基准 URL。"""
+    env_base = os.environ.get("PORTAL_INTERNAL_BASE_URL", "").strip().rstrip("/")
+    if env_base:
+        return env_base
+    if request_host:
+        scheme = (request_scheme or "http").strip() or "http"
+        return f"{scheme}://{request_host.strip()}"
+    ext_url = str(CONFIG.get("guacamole", {}).get("external_url") or "").strip()
+    if ext_url:
+        parsed = urlsplit(ext_url)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
 def _build_win_exe_runner_args(
     *,
     app_code: str,
     version: str,
     entry_file: str,
     sha256: str | None = None,
+    package_url: str | None = None,
+    package_format: str = "exe",
     safe_args: str = "",
     task_id: str | None = None,
     sdk_endpoint: str | None = None,
@@ -154,6 +178,10 @@ def _build_win_exe_runner_args(
     ]
     if sha256:
         parts.append(f"--sha256 {sha256}")
+    if package_url:
+        parts.append(f"--package-url {package_url}")
+        if package_format in {"exe", "zip"}:
+            parts.append(f"--package-format {package_format}")
     if safe_args:
         parts.append(f'--args "{safe_args}"')
     if task_id:
@@ -173,6 +201,8 @@ def build_user_win_exe_connection(
     version: str,
     entry_file: str,
     sha256: str | None = None,
+    package_url: str | None = None,
+    package_format: str = "exe",
     safe_args: str = "",
     task_id: str | None = None,
     sdk_endpoint: str | None = None,
@@ -200,6 +230,8 @@ def build_user_win_exe_connection(
         version=version,
         entry_file=entry_file,
         sha256=sha256,
+        package_url=package_url,
+        package_format=package_format,
         safe_args=safe_args,
         task_id=task_id,
         sdk_endpoint=sdk_endpoint,
@@ -208,7 +240,7 @@ def build_user_win_exe_connection(
     pseudo_app = {
         **template,
         "remote_app": "||portal-userapp-runner",
-        "remote_app_dir": "",
+        "remote_app_dir": r"C:\Users\Public\Documents",
         "remote_app_args": runner_args,
         "security_mode": "user_app_remoteapp",
     }
@@ -267,7 +299,7 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
             """
             SELECT a.id, a.app_code, a.visibility, a.owner_user_id,
                    u_owner.department AS owner_department,
-                   pv.version, pv.entry_file, pv.package_sha256, pv.form_config_json
+                   pv.version, pv.entry_file, pv.package_sha256, pv.package_rel_path, pv.form_config_json
             FROM catalog_app a
             JOIN catalog_app_version pv ON pv.id = a.published_version_id
             LEFT JOIN portal_user u_owner ON u_owner.id = a.owner_user_id
@@ -289,6 +321,11 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
         rds_template = _resolve_userapp_rds_template()
         if not rds_template:
             return
+        from backend.user_app_router import create_runtime_package_token
+        from backend.user_app_service import get_app_packages_root
+
+        portal_pkg_base = resolve_portal_package_base_url()
+        packages_root = get_app_packages_root()
         for row in rows:
             vis = str(row.get("visibility") or "public")
             owner_id = int(row.get("owner_user_id") or 0)
@@ -300,6 +337,13 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
             import json
             raw_cfg = row.get("form_config_json")
             cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg else (raw_cfg if isinstance(raw_cfg, dict) else {})
+            pkg_sha = str(row.get("package_sha256") or "").strip().lower() or None
+            pkg_rel = str(row.get("package_rel_path") or "").strip()
+            pkg_format = "zip" if (pkg_rel and (packages_root / pkg_rel / ".portal_bundle.zip").is_file()) else "exe"
+            pkg_url = None
+            if portal_pkg_base and pkg_sha:
+                pkg_tok = create_runtime_package_token(str(row["app_code"]), str(row["version"]), pkg_sha)
+                pkg_url = f"{portal_pkg_base}/api/user-apps/runtime-packages/{pkg_tok}/{row['app_code']}/{row['version']}"
             try:
                 _, conn, _ = build_user_win_exe_connection(
                     user_id=user_id,
@@ -307,6 +351,9 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
                     app_code=str(row["app_code"]),
                     version=str(row["version"]),
                     entry_file=str(row["entry_file"]),
+                    sha256=pkg_sha,
+                    package_url=pkg_url,
+                    package_format=pkg_format,
                     safe_args=str(cfg.get("safe_args_template") or ""),
                     rds_template=rds_template,
                 )

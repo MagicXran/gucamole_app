@@ -143,4 +143,97 @@ describe('Three-card no-manifest app upload flow', () => {
     expect(wrapper.find('[data-testid="upload-card-simulation_app"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="upload-card-compute_tool"]').exists()).toBe(true)
   })
+
+  it('rejects non-PE .exe locally before uploading any bytes', async () => {
+    const fakeNonPe = new File([new Uint8Array(128)], 'broken.exe', { type: 'application/octet-stream' })
+    const err = await userAppsApi.precheckPackageFileLocally('win_exe', fakeNonPe)
+    expect(err).toContain('MZ')
+
+    const validPe = new Uint8Array(128)
+    validPe[0] = 0x4d
+    validPe[1] = 0x5a
+    validPe[0x3c] = 0x40
+    validPe[0x40] = 0x50
+    validPe[0x41] = 0x45
+    const ok = await userAppsApi.precheckPackageFileLocally(
+      'win_exe',
+      new File([validPe], 'good.exe', { type: 'application/octet-stream' }),
+    )
+    expect(ok).toBeNull()
+  })
+
+  it('uses chunked upload flow above threshold and emits progress updates', async () => {
+    const { default: http } = await import('@/services/http')
+    const calls: string[] = []
+    const originalAdapter = http.defaults.adapter
+    http.defaults.adapter = async (config) => {
+      const url = String(config.url || '')
+      calls.push(url)
+      if (url === '/api/user-apps/upload/init') {
+        return {
+          data: { upload_id: 'a'.repeat(32), offset: 0, chunk_size: 4, already_complete: false },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      if (url === '/api/user-apps/upload/chunk') {
+        const fd = config.data as FormData
+        const off = Number(fd.get('offset') || 0)
+        const nextOff = Math.min(10, off + 4)
+        return {
+          data: { upload_id: 'a'.repeat(32), offset: nextOff, complete: nextOff >= 10 },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      if (url === '/api/user-apps/upload/complete') {
+        return {
+          data: {
+            staged_upload_token: 'a'.repeat(32),
+            sha256: 'b'.repeat(64),
+            size_bytes: 10,
+            original_filename: 'big.exe',
+            runtime_kind: 'win_exe',
+            html_candidates: [],
+            exe_candidates: ['big.exe'],
+            exec_candidates: [],
+            suggested_entry: 'big.exe',
+            needed_libraries: [],
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      throw new Error(`Unexpected url ${url}`)
+    }
+    const phases: string[] = []
+    try {
+      const res = await userAppsApi.uploadAndInspectPackage(
+        'win_exe',
+        new File([new Uint8Array(10)], 'big.exe'),
+        {
+          chunkThresholdBytes: 5,
+          onProgress: (st) => phases.push(st.phase),
+        },
+      )
+      expect(res.data.staged_upload_token).toBe('a'.repeat(32))
+    } finally {
+      http.defaults.adapter = originalAdapter
+    }
+    expect(calls).toEqual([
+      '/api/user-apps/upload/init',
+      '/api/user-apps/upload/chunk',
+      '/api/user-apps/upload/chunk',
+      '/api/user-apps/upload/chunk',
+      '/api/user-apps/upload/complete',
+    ])
+    expect(phases).toContain('uploading')
+    expect(phases).toContain('inspecting')
+  })
 })

@@ -54,10 +54,17 @@ New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $StateRoot 'tmp') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $StateRoot 'output') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $StateRoot 'cancel') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StateRoot 'cache') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StateRoot 'logs') -Force | Out-Null
 New-Item -ItemType Directory -Path $AppsRoot -Force | Out-Null
 Copy-Item -LiteralPath $launcherSource -Destination $deployedSource -Force
 
-& $compilerPath /nologo /target:winexe /optimize+ /codepage:65001 "/out:$launcherExe" $deployedSource
+& $compilerPath /nologo /target:winexe /optimize+ /codepage:65001 `
+    /r:System.Windows.Forms.dll `
+    /r:System.Drawing.dll `
+    /r:System.IO.Compression.dll `
+    /r:System.IO.Compression.FileSystem.dll `
+    "/out:$launcherExe" $deployedSource
 if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
 }
@@ -81,6 +88,8 @@ Set-ItemProperty -LiteralPath $remoteAppKey -Name 'ShowInTSWA' -Type DWord -Valu
 & icacls (Join-Path $StateRoot 'tmp') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
 & icacls (Join-Path $StateRoot 'output') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
 & icacls (Join-Path $StateRoot 'cancel') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
+& icacls (Join-Path $StateRoot 'cache') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
+& icacls (Join-Path $StateRoot 'logs') /grant '*S-1-5-32-545:(OI)(CI)(M)' /Q | Out-Null
 
 $manifest = [ordered]@{
     alias = $Alias

@@ -113,10 +113,26 @@
                 @change="handleFileChange"
               >
             </label>
-            <p v-if="uploading" class="upload-box__meta">正在校验文件头并扫描入口文件...</p>
+            <div v-if="uploading" class="upload-progress" data-testid="upload-progress-box">
+              <div class="upload-progress__head">
+                <span class="upload-progress__text">{{ uploadStatusText }}</span>
+                <button
+                  type="button"
+                  class="upload-progress__cancel"
+                  data-testid="upload-cancel-btn"
+                  @click="cancelUpload"
+                >
+                  取消上传
+                </button>
+              </div>
+              <div class="upload-progress__bar" role="progressbar" :aria-valuenow="uploadProgress.percent" aria-valuemin="0" aria-valuemax="100">
+                <div class="upload-progress__fill" :style="{ width: `${uploadProgress.percent}%` }" />
+              </div>
+            </div>
             <p v-else-if="inspectResult" class="upload-box__meta upload-box__meta--ok" data-testid="upload-inspect-summary">
-              已校验：{{ inspectResult.original_filename }} · SHA-256 {{ inspectResult.sha256.slice(0, 12) }}...
+              已校验：{{ inspectResult.original_filename }} · {{ formatBytes(inspectResult.size_bytes) }} · SHA-256 {{ inspectResult.sha256.slice(0, 12) }}...
               <template v-if="inspectResult.binary_info?.arch"> · {{ inspectResult.binary_info.arch }}</template>
+              <template v-if="uploadInstantHit"> · 已秒传复用暂存包</template>
             </p>
           </div>
 
@@ -294,8 +310,10 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import {
   checkDuplicateAppName,
   createUserAppDraft,
+  precheckPackageFileLocally,
   submitUserAppReview,
   uploadAndInspectPackage,
+  type UploadProgressState,
 } from '@/modules/apps/services/api/userApps'
 import type {
   AppVisibility,
@@ -376,6 +394,48 @@ const errorMessage = ref('')
 const duplicateWarning = ref('')
 const inspectResult = ref<UploadInspectResult | null>(null)
 const entryFilter = ref('')
+const uploadInstantHit = ref(false)
+const uploadingFileName = ref('')
+const uploadProgress = reactive<UploadProgressState>({
+  phase: 'uploading',
+  loaded: 0,
+  total: 0,
+  percent: 0,
+  speedBytesPerSec: 0,
+  etaSeconds: null,
+  resumed: false,
+})
+let uploadAbortController: AbortController | null = null
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+const uploadStatusText = computed(() => {
+  if (uploadProgress.phase === 'inspecting') {
+    return `上传完成（${formatBytes(uploadProgress.total)}），正在服务端校验文件头、计算 SHA-256 并探测入口...`
+  }
+  const speedText =
+    uploadProgress.speedBytesPerSec > 0
+      ? ` · ${(uploadProgress.speedBytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`
+      : ''
+  const etaText =
+    uploadProgress.etaSeconds !== null && uploadProgress.etaSeconds > 0
+      ? ` · 剩余约 ${uploadProgress.etaSeconds}s`
+      : ''
+  const resumeTag = uploadProgress.resumed ? '（断点续传）' : ''
+  return `正在上传 ${uploadingFileName.value}${resumeTag}：${uploadProgress.percent}%（${formatBytes(uploadProgress.loaded)} / ${formatBytes(uploadProgress.total)}）${speedText}${etaText}`
+})
+
+function cancelUpload() {
+  if (uploadAbortController) {
+    uploadAbortController.abort()
+    uploadAbortController = null
+  }
+}
 
 const needsPackageUpload = computed(() =>
   ['static_h5', 'win_exe', 'linux_bin'].includes(form.runtime_kind),
@@ -447,10 +507,14 @@ const filteredEntryOptionItems = computed(() => {
 watch(
   () => [props.open, props.category] as const,
   ([isOpen, cat]) => {
-    if (!isOpen) return
+    if (!isOpen) {
+      cancelUpload()
+      return
+    }
     errorMessage.value = ''
     duplicateWarning.value = ''
     inspectResult.value = null
+    uploadInstantHit.value = false
     entryFilter.value = ''
     form.runtime_kind = runtimeCatalog[cat][0].value
     form.integration_tier = 'tier1_launch'
@@ -462,7 +526,9 @@ watch(
 watch(
   () => form.runtime_kind,
   () => {
+    cancelUpload()
     inspectResult.value = null
+    uploadInstantHit.value = false
     if (form.runtime_kind === 'static_h5') {
       form.entry_file = 'index.html'
       openMode.value = 'embedded'
@@ -493,19 +559,58 @@ async function handleFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  uploading.value = true
+
   errorMessage.value = ''
+  uploadInstantHit.value = false
+  const localErr = await precheckPackageFileLocally(form.runtime_kind, file)
+  if (localErr) {
+    inspectResult.value = null
+    errorMessage.value = localErr
+    input.value = ''
+    return
+  }
+
+  cancelUpload()
+  uploadAbortController = new AbortController()
+  uploadingFileName.value = file.name
+  uploadProgress.phase = 'uploading'
+  uploadProgress.loaded = 0
+  uploadProgress.total = file.size
+  uploadProgress.percent = 0
+  uploadProgress.speedBytesPerSec = 0
+  uploadProgress.etaSeconds = null
+  uploadProgress.resumed = false
+  uploading.value = true
+
   try {
-    const res = await uploadAndInspectPackage(form.runtime_kind, file)
+    const res = await uploadAndInspectPackage(form.runtime_kind, file, {
+      signal: uploadAbortController.signal,
+      onProgress: (state) => {
+        uploadProgress.phase = state.phase
+        uploadProgress.loaded = state.loaded
+        uploadProgress.total = state.total
+        uploadProgress.percent = state.percent
+        uploadProgress.speedBytesPerSec = state.speedBytesPerSec
+        uploadProgress.etaSeconds = state.etaSeconds
+        uploadProgress.resumed = state.resumed
+      },
+    })
     inspectResult.value = res.data
+    uploadInstantHit.value = Boolean(res.data.instant_hit)
     if (res.data.suggested_entry) {
       form.entry_file = res.data.suggested_entry
     }
   } catch (error) {
     inspectResult.value = null
-    errorMessage.value = extractError(error, '上传探包失败')
+    const errObj = error as { name?: string; code?: string }
+    if (errObj?.name === 'AbortError' || errObj?.name === 'CanceledError' || errObj?.code === 'ERR_CANCELED') {
+      errorMessage.value = '已取消上传'
+    } else {
+      errorMessage.value = extractError(error, '上传探包失败')
+    }
   } finally {
     uploading.value = false
+    uploadAbortController = null
     input.value = ''
   }
 }
@@ -717,5 +822,46 @@ function submitForm() {
 
 .upload-box__meta--ok {
   color: var(--portal-success);
+}
+
+.upload-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.upload-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.upload-progress__text {
+  font-size: 12px;
+  color: var(--portal-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-progress__cancel {
+  padding: 2px 8px;
+  border: 1px solid var(--portal-border-strong);
+  border-radius: var(--portal-radius-sm);
+  background: transparent;
+  color: var(--portal-danger);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.upload-progress__bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--portal-border);
+  overflow: hidden;
+}
+
+.upload-progress__fill {
+  height: 100%;
+  background: var(--portal-primary);
+  transition: width 160ms linear;
 }
 </style>

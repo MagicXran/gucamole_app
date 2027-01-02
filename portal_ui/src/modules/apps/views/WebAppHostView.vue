@@ -46,7 +46,7 @@
           本应用在门户受限 Linux 容器中运行（硬限 CPU/内存/PID 配额），右侧实时同步运行日志、归档产物与取消信号。
         </p>
         <p v-else>
-          本应用经 Guacamole RemoteApp（<code>||portal-userapp-runner</code>）在独立窗口运行，右侧实时同步任务进度、日志、产物与取消信号。
+          本应用通过独立远程会话窗口运行，右侧实时同步任务进度、日志、产物与取消信号。
         </p>
         <button type="button" class="ui-btn ui-btn--primary" @click="relaunchWinExe">
           {{ launchCtx.runtime_kind === 'linux_bin' ? '重新运行 / 打开 Linux 窗口' : '启动 / 重新打开远程窗口' }}
@@ -140,6 +140,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
 import { launchUserApp } from '@/modules/apps/services/api/userApps'
+import { renderGuacamoleWindow } from '@/modules/compute/services/launch'
 import http from '@/services/http'
 
 const SDK_CHANNEL = 'nercar-app-sdk-v1'
@@ -178,11 +179,23 @@ const activeDetail = ref<TaskDetail | null>(null)
 let taskPollTimer: ReturnType<typeof setInterval> | null = null
 
 async function relaunchWinExe() {
-  const res = await launchUserApp(appId)
-  if (res.data.redirect_url) {
-    window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+  const popup = window.open('', '_blank')
+  try {
+    const res = await launchUserApp(appId)
+    if (res.data.redirect_url) {
+      if (popup) {
+        renderGuacamoleWindow(popup, launchCtx.value?.app_name || '远程应用', res.data.redirect_url)
+      } else {
+        throw new Error('弹窗被浏览器拦截，请允许本站弹出窗口')
+      }
+    } else if (popup) {
+      popup.close()
+    }
+    await loadTasks()
+  } catch (error) {
+    if (popup) popup.close()
+    errorMessage.value = error instanceof Error ? error.message : '远程应用启动失败'
   }
-  await loadTasks()
 }
 
 function formatLogs(logs: TaskDetail['logs']) {

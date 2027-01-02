@@ -259,12 +259,12 @@ class GuacamoleService:
             result = resp.json()
         except Exception:
             logger.error("Guacamole 返回非JSON响应: %s", resp.text[:500])
-            raise RuntimeError("Guacamole 返回了非预期的响应格式")
+            raise RuntimeError("远程会话服务返回了非预期的响应格式")
 
         auth_token = result.get("authToken")
         if not auth_token:
             logger.error("Guacamole 响应缺少 authToken: %s", result)
-            raise RuntimeError("Guacamole 响应中无 authToken")
+            raise RuntimeError("远程会话服务响应缺少会话令牌")
         data_source = result.get("dataSource", "json")
 
         logger.info(

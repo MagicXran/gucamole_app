@@ -726,7 +726,8 @@ async def launch_user_app(
         or request.headers.get("x-forwarded-host", "").split(",")[0].strip()
     )
     scheme = (request.headers.get("x-forwarded-proto", "http").split(",")[0].strip() or "http")
-    dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
+    from backend.router import resolve_remote_session_external_url
+    dynamic_external_url = resolve_remote_session_external_url(scheme, host)
     sdk_endpoint = f"{scheme}://{host}/api/app-sdk/v1" if host else ""
     internal_sdk_endpoint = "http://portal-backend:8000/api/app-sdk/v1"
 
@@ -967,7 +968,7 @@ async def launch_user_app(
             execution_node_service.release_lease(lease_id, status="failed")
             raise HTTPException(
                 status_code=502,
-                detail={"code": "guacamole_launch_failed", "message": f"Guacamole 通道启动失败: {exc}"},
+                detail={"code": "remote_session_launch_failed", "message": f"远程会话通道启动失败: {exc}"},
             ) from exc
 
         log_action(
@@ -1095,7 +1096,7 @@ async def launch_user_app(
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail={"code": "guacamole_launch_failed", "message": f"Guacamole 通道启动失败: {exc}"},
+            detail={"code": "remote_session_launch_failed", "message": f"远程会话通道启动失败: {exc}"},
         ) from exc
 
     if selected_node is not None:

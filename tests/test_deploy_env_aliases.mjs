@@ -70,7 +70,7 @@ test('public portal URL can differ from the Docker bind port', () => {
 
   assert.match(rendered, /host_ip: 127\.0\.0\.1/);
   assert.match(rendered, /published: "18880"/);
-  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/192\.168\.56\.25:8880\/guacamole/);
+  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/192\.168\.56\.25:8880\/remote-session/);
 });
 
 test('development env template uses loopback Docker binding with VM-facing public URL', () => {
@@ -84,7 +84,7 @@ test('development env template uses loopback Docker binding with VM-facing publi
   assert.match(envText, /portal_base_url=http:\/\/192\.168\.56\.25:8880/);
   assert.match(rendered, /host_ip: 127\.0\.0\.1/);
   assert.match(rendered, /published: "18880"/);
-  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/192\.168\.56\.25:8880\/guacamole/);
+  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/192\.168\.56\.25:8880\/remote-session/);
 });
 
 test('production env template exposes portal directly without a dev bridge port', () => {
@@ -113,7 +113,9 @@ test('legacy root env aliases still resolve compose secrets', () => {
   assert.match(rendered, /MYSQL_USER: guacamole_user/);
   assert.match(rendered, /MYSQL_PASSWORD: xran/);
   assert.match(rendered, /JSON_SECRET_KEY: 4c0b569e4c96df157eee1b65dd0e4d41/);
-  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/localhost:8880\/guacamole/);
+  assert.match(rendered, /GUACAMOLE_EXTERNAL_URL: http:\/\/localhost:8880\/remote-session/);
+  assert.match(rendered, /GUACAMOLE_INTERNAL_URL: http:\/\/guac-web:8080\/remote-session/);
+  assert.match(rendered, /WEBAPP_CONTEXT: remote-session/);
   assert.match(rendered, /PORTAL_DB_PASSWORD: xran/);
 });
 

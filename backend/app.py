@@ -271,8 +271,8 @@ def create_app() -> FastAPI:
     from backend.worker_router import router as worker_router
 
     app = FastAPI(
-        title="Guacamole RemoteApp 门户",
-        description="通过 Encrypted JSON Auth 集成 Apache Guacamole 的 RemoteApp 门户",
+        title="仿真计算统一门户",
+        description="面向仿真资源、自研仿真应用与计算任务的统一门户服务",
         version="1.0.0",
         lifespan=lifespan,
     )

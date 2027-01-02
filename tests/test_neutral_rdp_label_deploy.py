@@ -45,3 +45,17 @@ def test_neutral_label_migration_only_resets_automatic_directories_and_tokens():
     assert "DELETE FROM token_cache" in migration
     assert "UPDATE portal_user" not in migration
     assert "UPDATE remote_app_acl" not in migration
+
+
+def test_public_remote_session_gateway_hides_vendor_name():
+    compose = (REPO_ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+    nginx_conf = (REPO_ROOT / "deploy" / "nginx" / "conf.d" / "portal.conf").read_text(encoding="utf-8")
+
+    assert 'WEBAPP_CONTEXT: "remote-session"' in compose
+    assert "GUACAMOLE_INTERNAL_URL: http://guac-web:8080/remote-session" in compose
+    assert "/remote-session" in compose
+    assert "location /remote-session/" in nginx_conf
+    assert "proxy_pass http://remote_session_backend/remote-session/;" in nginx_conf
+    assert "location /guacamole/" not in nginx_conf
+    assert not (REPO_ROOT / "deploy" / "docker-compose.yml").read_bytes().startswith(b"\xef\xbb\xbf")
+    assert not (REPO_ROOT / "deploy" / "nginx" / "conf.d" / "portal.conf").read_bytes().startswith(b"\xef\xbb\xbf")

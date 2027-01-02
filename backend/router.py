@@ -138,6 +138,19 @@ def _resolve_userapp_rds_template() -> dict[str, Any] | None:
         return None
 
 
+def resolve_remote_session_external_url(scheme: str, host: str) -> str:
+    """按当前请求域名动态拼装远程会话入口 URL，路径跟随外部配置（默认 /remote-session）。"""
+    clean_host = (host or "").strip()
+    if not clean_host:
+        return ""
+    clean_scheme = (scheme or "http").strip() or "http"
+    configured_path = urlsplit(str(CONFIG.get("guacamole", {}).get("external_url") or "")).path.rstrip("/")
+    session_path = configured_path or "/remote-session"
+    if not session_path.startswith("/"):
+        session_path = f"/{session_path}"
+    return f"{clean_scheme}://{clean_host}{session_path}"
+
+
 def resolve_portal_package_base_url(
     *,
     request_scheme: str | None = None,
@@ -699,7 +712,7 @@ async def launch_app(
         or request.headers.get("x-forwarded-host", "").split(",")[0].strip()
     )
     scheme = (request.headers.get("x-forwarded-proto", "http").split(",")[0].strip() or "http")
-    dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
+    dynamic_external_url = resolve_remote_session_external_url(scheme, host)
 
     guac_username = f"portal_u{user.user_id}"
     try:

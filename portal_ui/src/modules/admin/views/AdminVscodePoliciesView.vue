@@ -3,7 +3,7 @@
     <header class="admin-ops-view__header">
       <div>
         <h1>VSCode 受控开发策略</h1>
-        <p>集中管理权限目录、程序/扩展/网络白名单和最终 Guacamole 通道参数。</p>
+        <p>集中管理权限目录、程序/扩展/网络白名单和最终远程会话通道参数。</p>
       </div>
       <button type="button" data-testid="vscode-policy-create" @click="openCreate">新建策略</button>
     </header>

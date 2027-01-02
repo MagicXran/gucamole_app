@@ -19,7 +19,7 @@ describe('launchRemoteApp popup focus handling', () => {
     vi.mocked(http.post).mockResolvedValue({
       data: {
         status: 'started',
-        redirect_url: 'http://127.0.0.1:8880/guacamole/#/client/app-token',
+        redirect_url: 'http://127.0.0.1:8880/remote-session/#/client/app-token',
         connection_name: 'app_1',
         session_id: 'session-1',
         queue_id: 0,
@@ -45,7 +45,7 @@ describe('launchRemoteApp popup focus handling', () => {
     const { launchRemoteApp } = await import('@/modules/compute/services/launch')
     await launchRemoteApp(1, '记事本', 1)
 
-    expect(html).toContain('id="guac-frame"')
+    expect(html).toContain('id="remote-session-frame"')
     expect(html).toContain('tabindex="-1"')
     expect(html).toContain('focusGuacamoleFrame')
     expect(html).toContain('contentWindow.focus')
@@ -125,5 +125,30 @@ describe('launchRemoteApp popup focus handling', () => {
     await expect(launchRemoteApp(1, '记事本', 1)).rejects.toThrow('Request failed with status code 409')
     expect(html).toContain('同一用户最多同时打开 1 个“记事本”实例，请先关闭现有窗口')
     expect(html).not.toContain('Request failed with status code 409')
+  })
+
+  it('keeps popup address bar isolated via iframe shell and skips monitor calls without sessionId', async () => {
+    let html = ''
+    const popup = {
+      closed: false,
+      document: {
+        open: vi.fn(),
+        write: vi.fn((value: string) => {
+          html += value
+        }),
+        close: vi.fn(),
+      },
+    } as unknown as Window
+
+    const { renderGuacamoleWindow } = await import('@/modules/compute/services/launch')
+    renderGuacamoleWindow(popup, '材料淬透性', 'http://10.0.9.93:8880/remote-session/#/client/userapp_31?token=abc')
+
+    expect(html).toContain('<iframe id="remote-session-frame"')
+    expect(html).toContain('"sessionId":""')
+    expect(html).toContain('if(!cfg.sessionId){return;}')
+    expect(html).toContain('if(!cfg.sessionId||!control.shouldReport()){return;}')
+    expect(html).toContain('if(cfg.sessionId){try{const wb=new Blob(')
+    expect(html).toContain('bindIframePasteBridge')
+    expect(html).toContain('checkGuacamoleDisconnect')
   })
 })

@@ -3,7 +3,7 @@
     <header class="admin-ops-view__header">
       <div>
         <h1>权限管理</h1>
-        <p>支持按应用批量授权与全局权限矩阵切换，变更后自动失效旧 Guacamole 会话缓存。</p>
+        <p>支持按应用批量授权与全局权限矩阵切换，变更后自动失效旧远程会话缓存。</p>
       </div>
       <div class="admin-acl__toolbar">
         <div class="admin-acl__mode" role="group" aria-label="授权视图切换">

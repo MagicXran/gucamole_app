@@ -58,7 +58,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-guacamole_user}
       GUACD_HOSTNAME: guacd
       JSON_SECRET_KEY: ${JSON_SECRET_KEY:-${GUACAMOLE_JSON_SECRET_KEY}}
-      WEBAPP_CONTEXT: "guacamole"
+      WEBAPP_CONTEXT: "remote-session"
       API_SESSION_TIMEOUT: "480"
       # 禁用暴力破解保护 — Docker 架构下所有请求来自同一容器 IP，
       # 一旦触发会封锁整个 portal-backend，导致全员瘫痪
@@ -81,8 +81,8 @@ services:
       PORTAL_DB_HOST: guac-sql
       PORTAL_DB_PORT: "3306"
       PORTAL_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-${GUAC_DB_ROOT_PASSWORD}}
-      GUACAMOLE_INTERNAL_URL: http://guac-web:8080/guacamole
-      GUACAMOLE_EXTERNAL_URL: http://${PORTAL_PUBLIC_HOST:-${PORTAL_HOST:-localhost}}:${PORTAL_PUBLIC_PORT:-${PORTAL_PORT:-80}}/guacamole
+      GUACAMOLE_INTERNAL_URL: http://guac-web:8080/remote-session
+      GUACAMOLE_EXTERNAL_URL: http://${PORTAL_PUBLIC_HOST:-${PORTAL_HOST:-localhost}}:${PORTAL_PUBLIC_PORT:-${PORTAL_PORT:-80}}/remote-session
       GUACAMOLE_CLIENT_NAME: ${GUACAMOLE_CLIENT_NAME:-Workspace}
       GUACAMOLE_DRIVE_NAME: ${GUACAMOLE_DRIVE_NAME:-UserSpace}
       GUACAMOLE_JSON_SECRET_KEY: ${JSON_SECRET_KEY:-${GUACAMOLE_JSON_SECRET_KEY}}

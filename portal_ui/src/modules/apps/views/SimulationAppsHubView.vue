@@ -178,6 +178,7 @@ import UiStatusBadge from '@/components/ui/UiStatusBadge.vue'
 import { pushToast } from '@/composables/useToast'
 import AppUploadCategoryCards from '@/modules/apps/components/AppUploadCategoryCards.vue'
 import AppUploadFormModal from '@/modules/apps/components/AppUploadFormModal.vue'
+import { renderGuacamoleWindow } from '@/modules/compute/services/launch'
 import {
   authorRepublishApp,
   authorUnpublishApp,
@@ -296,9 +297,13 @@ async function openApp(item: UserAppRecord) {
       const res = await launchUserApp(item.id)
       if (res.data.redirect_url) {
         if (popup) {
-          popup.location.href = res.data.redirect_url
+          renderGuacamoleWindow(popup, item.name, res.data.redirect_url)
         } else {
-          window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+          const retryPopup = window.open('', '_blank')
+          if (!retryPopup) {
+            throw new Error('弹窗被浏览器拦截，请允许本站弹出窗口')
+          }
+          renderGuacamoleWindow(retryPopup, item.name, res.data.redirect_url)
         }
       } else if (popup) {
         popup.close()

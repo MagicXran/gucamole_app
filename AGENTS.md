@@ -91,7 +91,9 @@ Frontend code assumes these paths. Do not rename them casually:
 - `/api/admin/monitor`
 - `/api/files`
 - `/api/datasets`
-- `/guacamole/`
+- `/api/user-apps`
+- `/api/app-sdk/v1`
+- `/remote-session/` (neutral gateway prefix, replacing `/guacamole/`; see [docs/2027-01-02-app-distribution-and-remote-session-architecture.md](docs/2027-01-02-app-distribution-and-remote-session-architecture.md))
 - `/internal-drive/`
 
 ## Critical Design Constraints
@@ -163,10 +165,10 @@ Seed dev users from init SQL:
 
 ## Test Reality
 
-Verified on 2026-12-31:
+Verified on 2027-01-02:
 
-- `.\.venv\Scripts\python.exe -m pytest tests/ -q --tb=short` passes **203/203** (including `tests/test_file_router.py`, which is now a working pytest module with 40/40 tests passing).
-- `npm --prefix portal_ui run typecheck`, `npm --prefix portal_ui test` (`40` files, `122` tests), and `npm --prefix portal_ui run build` (lazy-splits `ViewerView` + VTK.js).
+- `.\.venv\Scripts\python.exe -m pytest tests/ -q --tb=short` passes **246/246**.
+- `npm --prefix portal_ui run typecheck`, `npm --prefix portal_ui test` (`49` files, `143` tests), and `npm --prefix portal_ui run build` (lazy-splits `ViewerView` + VTK.js).
 - `node --test tests/test_backup_env_aliases.mjs tests/test_deploy_env_aliases.mjs tests/test_portal_dockerfile_build.mjs` covers the 3 active standalone Node deploy/Docker contract tests (`22/22`).
 - `deploy/docker-compose.yml` requires `PORTAL_JWT_SECRET` explicitly (no hardcoded fallback); verified by `tests/test_deploy_env_aliases.mjs`.
 - `scripts/verify_portal_schema.py` checks `portal_runtime_setting` alongside the rest of the required schema.

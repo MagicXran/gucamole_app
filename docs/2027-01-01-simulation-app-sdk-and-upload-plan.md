@@ -1,7 +1,7 @@
 # 仿真 App 自定义上传、L1/L2 双层生命周期管控与双 SDK 中心详细设计及实施方案
 
 > [!IMPORTANT]
-> 本文档基于 2027-01-01 仓库实测基线编写，严格遵循 [PRINCIPLES.md](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/PRINCIPLES.md) 中的 `P1` 至 `P9` 约束与 [GOALS.md](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/GOALS.md) 中的 `G1` 至 `G5` 护栏。客户全程无需手写 `manifest.json`，统一由三卡片动态表单与后端自动探包机制驱动。
+> 本文档基于 2027-01-01 仓库实测基线编写，严格遵循 [PRINCIPLES.md](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/PRINCIPLES.md) 中的 `P1` 至 `P9` 约束与 [GOALS.md](file:///d:/Nercar/NanGang/PSD/Apps/gucamole_app/GOALS.md) 中的 `G1` 至 `G5` 护栏。客户全程无需手写 `manifest.json`，统一由三卡片动态表单与后端自动探包机制驱动。落地后的真实落盘路径、解压缓存规则、多机五级调度与 `/remote-session/` 中性网关说明见 [2027-01-02-app-distribution-and-remote-session-architecture.md](2027-01-02-app-distribution-and-remote-session-architecture.md)。
 
 ## 1. 目标与总体变更概览
 

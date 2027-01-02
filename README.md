@@ -1,7 +1,7 @@
 # Guacamole RemoteApp Portal
 
 > 文档定位：项目总览、真实技术架构、核心事件流程、用户文件隔离机制、Windows RemoteApp 主机配置和新服务器标准流程。
-> 当前架构快照：2026-07-27。生产 Portal 的详细部署参数见 [`deploy/readme.md`](deploy/readme.md)，Windows 一般限制的执行与验收细节见 [`docs/2026-07-26-guacdrive-general-restriction-runbook.md`](docs/2026-07-26-guacdrive-general-restriction-runbook.md)。
+> 当前架构快照：2026-07-27（2027-01-02 新增的自研应用上传分发、落盘解压缓存、多机异构调度与 `/remote-session/` 中性网关规范见 [`docs/2027-01-02-app-distribution-and-remote-session-architecture.md`](docs/2027-01-02-app-distribution-and-remote-session-architecture.md)）。生产 Portal 的详细部署参数见 [`deploy/readme.md`](deploy/readme.md)，Windows 一般限制的执行与验收细节见 [`docs/2026-07-26-guacdrive-general-restriction-runbook.md`](docs/2026-07-26-guacdrive-general-restriction-runbook.md)。
 
 ## 1. 项目是什么
 

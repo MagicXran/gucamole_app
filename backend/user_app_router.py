@@ -803,7 +803,10 @@ async def launch_user_app(
                             task_id,
                             app_id=app_id,
                             user_id=user.user_id,
-                            lines=[{"level": "info", "message": ln[:1000]} for ln in log_lines[-100:]],
+                            items=[
+                                {"seq_no": idx, "level": "info", "message": ln[:1000]}
+                                for idx, ln in enumerate(log_lines[-100:], start=1)
+                            ],
                         )
                     # 自动归档 /output 产物到个人空间 Output/<task_id>/
                     if output_dir.is_dir():

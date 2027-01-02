@@ -10,16 +10,6 @@ export type ComputeAppCard = {
   icon: string
   protocol: string
   supports_gui: boolean
-  supports_script: boolean
-  script_runtime_id: number | null
-  script_profile_key: string | null
-  script_profile_name: string | null
-  script_schedulable: boolean
-  script_status_code: string
-  script_status_label: string
-  script_status_tone: string
-  script_status_summary: string
-  script_status_reason: string
   resource_status_code: string
   resource_status_label: string
   resource_status_tone: string

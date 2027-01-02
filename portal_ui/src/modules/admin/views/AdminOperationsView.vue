@@ -3,7 +3,7 @@
     <header class="admin-hub__header">
       <div>
         <h1>会话与调度</h1>
-        <p>实时查看在线仿真会话、排队队列状态及可选脚本 Worker 节点健康度。</p>
+        <p>实时查看在线仿真会话与排队队列状态。</p>
       </div>
     </header>
 
@@ -16,8 +16,7 @@
 
     <div class="admin-hub__body">
       <AdminMonitorView v-if="activeTab === 'monitor'" />
-      <AdminQueuesView v-else-if="activeTab === 'queues'" />
-      <AdminWorkersView v-else />
+      <AdminQueuesView v-else />
     </div>
   </section>
 </template>
@@ -29,7 +28,6 @@ import { useRoute, useRouter } from 'vue-router'
 import UiSegmentedTabs, { type TabItem } from '@/components/ui/UiSegmentedTabs.vue'
 import AdminMonitorView from '@/modules/admin/views/AdminMonitorView.vue'
 import AdminQueuesView from '@/modules/admin/views/AdminQueuesView.vue'
-import AdminWorkersView from '@/modules/admin/views/AdminWorkersView.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,12 +35,11 @@ const router = useRouter()
 const tabs: TabItem[] = [
   { value: 'monitor', label: '在线会话监控' },
   { value: 'queues', label: '排队与调度' },
-  { value: 'workers', label: 'Worker 节点（可选）' },
 ]
 
 function resolveTab(): string {
   const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
-  if (raw === 'queues' || raw === 'workers') return raw
+  if (raw === 'queues') return raw
   return 'monitor'
 }
 

@@ -88,46 +88,6 @@
         </p>
       </section>
 
-      <details class="admin-app-dialog__details" :open="form.script_enabled">
-        <summary>脚本模式</summary>
-        <div class="admin-app-dialog__details-body">
-          <p class="admin-app-dialog__hint">普通 RemoteApp 不需要脚本；启用后必须选执行器和 Worker 组。</p>
-          <label class="admin-app-dialog__checkbox">
-            <input v-model="form.script_enabled" type="checkbox" data-testid="admin-app-script-enabled">
-            <span>启用脚本模式</span>
-          </label>
-          <div class="admin-app-dialog__grid">
-            <label>
-              <span>软件预设</span>
-              <select v-model="form.script_profile_key" data-testid="admin-app-script-profile" @change="applySelectedScriptProfile">
-                <option :value="null">未选择</option>
-                <option v-for="profile in scriptProfiles" :key="profile.profile_key" :value="profile.profile_key">{{ profile.display_name }}</option>
-              </select>
-            </label>
-            <label>
-              <span>脚本执行器</span>
-              <select v-model="form.script_executor_key" data-testid="admin-app-script-executor">
-                <option :value="null">未选择</option>
-                <option value="python_api">python_api</option>
-                <option value="command_statusfile">command_statusfile</option>
-              </select>
-            </label>
-            <label>
-              <span>脚本 Worker 组</span>
-              <select v-model="form.script_worker_group_id" data-testid="admin-app-script-worker-group">
-                <option :value="null">未选择</option>
-                <option v-for="group in workerGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </select>
-            </label>
-            <label><span>脚本 scratch 根目录</span><input v-model="form.script_scratch_root" placeholder="留空使用节点默认" data-testid="admin-app-script-scratch-root"></label>
-            <label><span>Python 解释器路径</span><input v-model="form.script_python_executable" placeholder="留空使用 Worker 默认 Python" data-testid="admin-app-script-python-executable"></label>
-            <label><span>额外环境 JSON</span><input v-model="scriptPythonEnvText" placeholder='如 {"LICENSE_SERVER":"1.2.3.4"}' data-testid="admin-app-script-python-env"></label>
-          </div>
-          <div class="admin-app-dialog__preview"><strong>预设说明：</strong>{{ scriptProfileHint }}</div>
-          <div class="admin-app-dialog__preview">{{ scriptBindingSummary }}</div>
-        </div>
-      </details>
-
       <details class="admin-app-dialog__details">
         <summary>高级 RDP 参数</summary>
         <div class="admin-app-dialog__details-body">
@@ -241,16 +201,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 
 import type {
   AdminAppFormPayload,
   AdminAppRecord,
   AdminPoolRecord,
-  AdminScriptProfile,
-  AdminWorkerGroup,
   ColorDepth,
-  ScriptExecutorKey,
   TransferPolicy,
 } from '@/modules/admin/types/apps'
 
@@ -259,8 +216,6 @@ const props = defineProps<{
   mode: 'create' | 'edit'
   saving: boolean
   pools: AdminPoolRecord[]
-  workerGroups: AdminWorkerGroup[]
-  scriptProfiles: AdminScriptProfile[]
   initialApp: AdminAppRecord | null
 }>()
 
@@ -269,7 +224,6 @@ const emit = defineEmits<{
   submit: [{ appId: number | null; payload: AdminAppFormPayload }]
 }>()
 
-const scriptPythonEnvText = ref('')
 const localError = ref('')
 
 function defaultForm(): AdminAppFormPayload {
@@ -306,33 +260,10 @@ function defaultForm(): AdminAppFormPayload {
     pool_id: null,
     member_max_concurrent: 1,
     is_active: true,
-    script_enabled: false,
-    script_profile_key: null,
-    script_executor_key: null,
-    script_worker_group_id: null,
-    script_scratch_root: null,
-    script_python_executable: null,
-    script_python_env: null,
   }
 }
 
 const form = reactive<AdminAppFormPayload>(defaultForm())
-
-const selectedScriptProfile = computed(() => {
-  return props.scriptProfiles.find((profile) => profile.profile_key === form.script_profile_key) || null
-})
-
-const scriptProfileHint = computed(() => {
-  const profile = selectedScriptProfile.value
-  return profile ? (profile.description || profile.display_name) : '未选择软件预设'
-})
-
-const scriptBindingSummary = computed(() => {
-  if (!form.script_enabled) return '当前只作为普通 RemoteApp 使用，不会派发到 Worker 节点执行脚本。'
-  const group = props.workerGroups.find((item) => item.id === form.script_worker_group_id)
-  const profile = selectedScriptProfile.value
-  return `脚本将通过 ${form.script_executor_key || '未选择执行器'} 执行，并派发到 Worker 组“${group?.name || '未选择节点组'}”，软件预设为“${profile?.display_name || '未选择软件预设'}”。`
-})
 
 function normalizeColorDepth(value: unknown): ColorDepth {
   const depth = Number(value)
@@ -350,10 +281,6 @@ function normalizePositiveId(value: unknown): number | null {
   return Number.isInteger(id) && id > 0 ? id : null
 }
 
-function normalizeExecutorKey(value: unknown): ScriptExecutorKey | null {
-  return value === 'python_api' || value === 'command_statusfile' ? value : null
-}
-
 function trimText(value: unknown) {
   return String(value ?? '').trim()
 }
@@ -361,19 +288,6 @@ function trimText(value: unknown) {
 function nullableText(value: unknown) {
   const text = trimText(value)
   return text || null
-}
-
-function normalizeJsonEnv(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const normalized: Record<string, string> = {}
-  Object.entries(value).forEach(([key, item]) => {
-    normalized[String(key)] = String(item)
-  })
-  return Object.keys(normalized).length ? normalized : null
-}
-
-function envToText(value: Record<string, string> | null | undefined) {
-  return value && Object.keys(value).length ? JSON.stringify(value) : ''
 }
 
 function hydrateForm(app: AdminAppRecord | null) {
@@ -410,15 +324,7 @@ function hydrateForm(app: AdminAppRecord | null) {
     pool_id: app?.pool_id ?? null,
     member_max_concurrent: app?.member_max_concurrent || 1,
     is_active: app?.is_active ?? true,
-    script_enabled: app?.script_enabled ?? false,
-    script_profile_key: app?.script_profile_key || null,
-    script_executor_key: normalizeExecutorKey(app?.script_executor_key),
-    script_worker_group_id: app?.script_worker_group_id ?? null,
-    script_scratch_root: app?.script_scratch_root || null,
-    script_python_executable: app?.script_python_executable || null,
-    script_python_env: normalizeJsonEnv(app?.script_python_env),
   })
-  scriptPythonEnvText.value = envToText(form.script_python_env)
   localError.value = ''
 }
 
@@ -431,25 +337,6 @@ watch(
   { immediate: true },
 )
 
-function applySelectedScriptProfile() {
-  const profile = selectedScriptProfile.value
-  if (!profile) return
-  form.script_executor_key = profile.executor_key
-  form.script_python_executable = profile.python_executable || null
-  form.script_python_env = normalizeJsonEnv(profile.python_env)
-  scriptPythonEnvText.value = envToText(form.script_python_env)
-}
-
-function parseScriptPythonEnv() {
-  const text = scriptPythonEnvText.value.trim()
-  if (!text) return null
-  const parsed = JSON.parse(text)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('额外环境 JSON 必须是对象')
-  }
-  return normalizeJsonEnv(parsed)
-}
-
 function handleSubmit() {
   localError.value = ''
   if (!trimText(form.name) || !trimText(form.hostname)) {
@@ -458,18 +345,6 @@ function handleSubmit() {
   }
   if (form.security_mode !== 'admin_desktop' && !trimText(form.remote_app)) {
     localError.value = '一般限制 RemoteApp 必须填写 RemoteApp'
-    return
-  }
-  if (form.script_enabled && (!form.script_executor_key || !form.script_worker_group_id)) {
-    localError.value = '启用脚本模式时必须选择执行器和 Worker 组'
-    return
-  }
-
-  let parsedEnv: Record<string, string> | null = null
-  try {
-    parsedEnv = parseScriptPythonEnv()
-  } catch {
-    localError.value = '额外环境 JSON 格式不合法'
     return
   }
 
@@ -497,12 +372,6 @@ function handleSubmit() {
       keyboard_layout: nullableText(form.keyboard_layout),
       pool_id: normalizePositiveId(form.pool_id),
       member_max_concurrent: Number(form.member_max_concurrent) || 1,
-      script_profile_key: nullableText(form.script_profile_key),
-      script_executor_key: normalizeExecutorKey(form.script_executor_key),
-      script_worker_group_id: normalizePositiveId(form.script_worker_group_id),
-      script_scratch_root: nullableText(form.script_scratch_root),
-      script_python_executable: nullableText(form.script_python_executable),
-      script_python_env: parsedEnv,
     },
   })
 }

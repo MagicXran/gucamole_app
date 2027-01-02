@@ -25,7 +25,6 @@ from backend.launch_strategies import LaunchPolicyError, launch_policy_registry
 from backend.router import guac_service
 from backend.request_utils import get_client_ip
 from backend.resource_pool_service import ResourcePoolService
-from backend.script_profiles import get_script_profile, list_script_profiles, resolve_script_runtime_settings
 from backend.models import (
     UserInfo,
     AppCreateRequest, AppUpdateRequest, AppAdminResponse,
@@ -159,50 +158,6 @@ def _validate_app_security_config(app: dict, conn=None):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
-def _validate_script_config(
-    script_enabled: bool | None,
-    executor_key: str | None,
-    worker_group_id: int | None,
-    script_profile_key: str | None = None,
-):
-    if not script_enabled:
-        return
-    if not executor_key:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "启用脚本模式时必须指定执行器")
-    if not worker_group_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "启用脚本模式时必须指定 Worker 节点组")
-    if script_profile_key and not get_script_profile(script_profile_key):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "脚本软件预设不存在")
-
-
-def _build_script_runtime_config(
-    *,
-    script_profile_key: str | None,
-    executor_key: str | None,
-    python_executable: str | None,
-    python_env: dict[str, str] | None,
-):
-    return resolve_script_runtime_settings(
-        script_profile_key=script_profile_key,
-        script_executor_key=executor_key,
-        python_executable=python_executable,
-        python_env=python_env,
-    )
-
-
-def _parse_script_runtime_config(runtime_config_json):
-    if not runtime_config_json:
-        return {}
-    if isinstance(runtime_config_json, str):
-        try:
-            runtime_config_json = json.loads(runtime_config_json)
-        except json.JSONDecodeError:
-            return {}
-    if not isinstance(runtime_config_json, dict):
-        return {}
-    return runtime_config_json
-
-
 def _runtime_health_meta(status_value: str | None) -> tuple[str, str, str]:
     status_key = str(status_value or "unknown").strip().lower() or "unknown"
     if status_key == "healthy":
@@ -214,7 +169,7 @@ def _runtime_health_meta(status_value: str | None) -> tuple[str, str, str]:
     return status_key, "未探测", "neutral"
 
 
-def _upsert_catalog_bindings(app_row: dict, *, script_enabled: bool | None, script_profile_key: str | None, script_executor_key: str | None, script_worker_group_id: int | None, script_scratch_root: str | None, script_python_executable: str | None = None, script_python_env: dict[str, str] | None = None, conn=None):
+def _upsert_catalog_bindings(app_row: dict, *, conn=None):
     app_key = f"remote-app-{app_row['id']}"
     catalog = db.execute_query(
         "SELECT id FROM catalog_app WHERE app_key = %(app_key)s",
@@ -296,144 +251,14 @@ def _upsert_catalog_bindings(app_row: dict, *, script_enabled: bool | None, scri
             """
             INSERT INTO app_binding (
                 app_id, binding_kind, name, remote_app_id, resource_pool_id,
-                worker_group_id, requires_resource_pool, is_enabled
+                requires_resource_pool, is_enabled
             )
             VALUES (
                 %(app_id)s, 'gui_remoteapp', %(name)s, %(remote_app_id)s, %(resource_pool_id)s,
-                NULL, %(requires_resource_pool)s, %(is_enabled)s
+                %(requires_resource_pool)s, %(is_enabled)s
             )
             """,
             gui_payload,
-            conn=conn,
-        )
-
-    if (
-        script_enabled is None
-        and script_profile_key is None
-        and script_executor_key is None
-        and script_worker_group_id is None
-        and script_scratch_root is None
-        and script_python_executable is None
-        and script_python_env is None
-    ):
-        return
-
-    if script_enabled:
-        profile = db.execute_query(
-            "SELECT id FROM remote_app_script_profile WHERE remote_app_id = %(remote_app_id)s",
-            {"remote_app_id": app_row["id"]},
-            fetch_one=True,
-            conn=conn,
-        )
-        profile_payload = {
-            "remote_app_id": app_row["id"],
-            "is_enabled": 1,
-            "executor_key": script_executor_key,
-            "scratch_root": script_scratch_root or None,
-        }
-        if profile:
-            db.execute_update(
-                """
-                UPDATE remote_app_script_profile
-                SET is_enabled = %(is_enabled)s,
-                    executor_key = %(executor_key)s,
-                    scratch_root = %(scratch_root)s
-                WHERE id = %(profile_id)s
-                """,
-                {**profile_payload, "profile_id": profile["id"]},
-                conn=conn,
-            )
-        else:
-            db.execute_update(
-                """
-                INSERT INTO remote_app_script_profile (
-                    remote_app_id, is_enabled, executor_key, scratch_root
-                )
-                VALUES (
-                    %(remote_app_id)s, %(is_enabled)s, %(executor_key)s, %(scratch_root)s
-                )
-                """,
-                profile_payload,
-                conn=conn,
-            )
-        script_binding = db.execute_query(
-            "SELECT id FROM app_binding WHERE remote_app_id = %(remote_app_id)s AND binding_kind = 'worker_script' LIMIT 1",
-            {"remote_app_id": app_row["id"]},
-            fetch_one=True,
-            conn=conn,
-        )
-        runtime_settings = _build_script_runtime_config(
-            script_profile_key=script_profile_key,
-            executor_key=script_executor_key,
-            python_executable=script_python_executable,
-            python_env=script_python_env,
-        )
-        script_binding_payload = {
-            "app_id": catalog_id,
-            "name": f"{app_row['name']} Script",
-            "remote_app_id": app_row["id"],
-            "resource_pool_id": app_row.get("pool_id"),
-            "worker_group_id": script_worker_group_id,
-            "requires_resource_pool": 1 if app_row.get("pool_id") else 0,
-            "is_enabled": 1,
-            "runtime_config_json": runtime_settings["runtime_config"],
-        }
-        if script_binding:
-            db.execute_update(
-                """
-                UPDATE app_binding
-                SET app_id = %(app_id)s,
-                    name = %(name)s,
-                    resource_pool_id = %(resource_pool_id)s,
-                    worker_group_id = %(worker_group_id)s,
-                    requires_resource_pool = %(requires_resource_pool)s,
-                    is_enabled = %(is_enabled)s,
-                    runtime_config_json = %(runtime_config_json)s
-                WHERE id = %(binding_id)s
-                """,
-                {
-                    **script_binding_payload,
-                    "binding_id": script_binding["id"],
-                    "runtime_config_json": json.dumps(script_binding_payload["runtime_config_json"], ensure_ascii=False) if script_binding_payload["runtime_config_json"] is not None else None,
-                },
-                conn=conn,
-            )
-        else:
-            db.execute_update(
-                """
-                INSERT INTO app_binding (
-                    app_id, binding_kind, name, remote_app_id, resource_pool_id,
-                    worker_group_id, requires_resource_pool, is_enabled, runtime_config_json
-                )
-                VALUES (
-                    %(app_id)s, 'worker_script', %(name)s, %(remote_app_id)s, %(resource_pool_id)s,
-                    %(worker_group_id)s, %(requires_resource_pool)s, %(is_enabled)s, %(runtime_config_json)s
-                )
-                """,
-                {
-                    **script_binding_payload,
-                    "runtime_config_json": json.dumps(script_binding_payload["runtime_config_json"], ensure_ascii=False) if script_binding_payload["runtime_config_json"] is not None else None,
-                },
-                conn=conn,
-            )
-    else:
-        db.execute_update(
-            """
-            UPDATE remote_app_script_profile
-            SET is_enabled = 0
-            WHERE remote_app_id = %(remote_app_id)s
-            """,
-            {"remote_app_id": app_row["id"]},
-            conn=conn,
-        )
-        db.execute_update(
-            """
-            UPDATE app_binding
-            SET is_enabled = 0
-            WHERE remote_app_id = %(remote_app_id)s
-              AND binding_kind = 'worker_script'
-            """,
-            {"remote_app_id": app_row["id"]},
             conn=conn,
         )
 
@@ -446,20 +271,10 @@ def _get_app_admin_row(app_id: int, conn=None):
             COALESCE(h.health_status, 'unknown') AS runtime_health_status,
             COALESCE(h.consecutive_failures, 0) AS runtime_consecutive_failures,
             h.cooldown_until AS runtime_cooldown_until,
-            h.last_failure_reason AS runtime_last_failure_reason,
-            COALESCE(sp.is_enabled, 0) AS script_enabled,
-            sp.executor_key AS script_executor_key,
-            sp.scratch_root AS script_scratch_root,
-            sb.worker_group_id AS script_worker_group_id,
-            sb.runtime_config_json AS script_runtime_config_json
+            h.last_failure_reason AS runtime_last_failure_reason
         FROM remote_app a
         LEFT JOIN remote_app_health h
           ON h.remote_app_id = a.id
-        LEFT JOIN remote_app_script_profile sp
-          ON sp.remote_app_id = a.id
-        LEFT JOIN app_binding sb
-          ON sb.remote_app_id = a.id
-         AND sb.binding_kind = 'worker_script'
         WHERE a.id = %(id)s
         LIMIT 1
         """,
@@ -468,17 +283,11 @@ def _get_app_admin_row(app_id: int, conn=None):
         conn=conn,
     )
     if row:
-        runtime_config = _parse_script_runtime_config(row.get("script_runtime_config_json"))
         status_key, status_label, status_tone = _runtime_health_meta(row.get("runtime_health_status"))
         row["runtime_health_status"] = status_key
         row["runtime_health_status_label"] = status_label
         row["runtime_health_status_tone"] = status_tone
         row["launch_target_kind"] = "capacity_pool_member" if row.get("pool_id") else "standalone_runtime"
-        row["script_profile_key"] = runtime_config.get("script_profile_key")
-        profile = get_script_profile(row["script_profile_key"]) if row.get("script_profile_key") else None
-        row["script_profile_name"] = profile.get("display_name") if profile else None
-        row["script_python_executable"] = runtime_config.get("python_executable")
-        row["script_python_env"] = runtime_config.get("python_env")
     return row
 
 
@@ -496,35 +305,19 @@ def list_apps(admin: UserInfo = Depends(require_admin)):
             COALESCE(h.health_status, 'unknown') AS runtime_health_status,
             COALESCE(h.consecutive_failures, 0) AS runtime_consecutive_failures,
             h.cooldown_until AS runtime_cooldown_until,
-            h.last_failure_reason AS runtime_last_failure_reason,
-            COALESCE(sp.is_enabled, 0) AS script_enabled,
-            sp.executor_key AS script_executor_key,
-            sp.scratch_root AS script_scratch_root,
-            sb.worker_group_id AS script_worker_group_id,
-            sb.runtime_config_json AS script_runtime_config_json
+            h.last_failure_reason AS runtime_last_failure_reason
         FROM remote_app a
         LEFT JOIN remote_app_health h
           ON h.remote_app_id = a.id
-        LEFT JOIN remote_app_script_profile sp
-          ON sp.remote_app_id = a.id
-        LEFT JOIN app_binding sb
-          ON sb.remote_app_id = a.id
-         AND sb.binding_kind = 'worker_script'
         ORDER BY a.id
         """
     )
     for row in rows:
-        runtime_config = _parse_script_runtime_config(row.get("script_runtime_config_json"))
         status_key, status_label, status_tone = _runtime_health_meta(row.get("runtime_health_status"))
         row["runtime_health_status"] = status_key
         row["runtime_health_status_label"] = status_label
         row["runtime_health_status_tone"] = status_tone
         row["launch_target_kind"] = "capacity_pool_member" if row.get("pool_id") else "standalone_runtime"
-        row["script_profile_key"] = runtime_config.get("script_profile_key")
-        profile = get_script_profile(row["script_profile_key"]) if row.get("script_profile_key") else None
-        row["script_profile_name"] = profile.get("display_name") if profile else None
-        row["script_python_executable"] = runtime_config.get("python_executable")
-        row["script_python_env"] = runtime_config.get("python_env")
     return rows
 
 
@@ -533,11 +326,6 @@ def list_launch_modes(admin: UserInfo = Depends(require_admin)):
     """返回已注册的连接启动策略（支持开闭原则动态发现）。"""
     _ = admin
     return {"items": launch_policy_registry.describe_modes()}
-
-
-@router.get("/script-profiles")
-def list_script_profiles_api(admin: UserInfo = Depends(require_admin)):
-    return {"items": list_script_profiles()}
 
 
 @router.post("/apps", response_model=AppAdminResponse, status_code=201)
@@ -549,16 +337,6 @@ def create_app(
     """创建应用"""
     _ensure_pool_exists(req.pool_id)
     _validate_app_security_config(req.model_dump())
-    try:
-        runtime_settings = _build_script_runtime_config(
-            script_profile_key=req.script_profile_key,
-            executor_key=req.script_executor_key,
-            python_executable=req.script_python_executable,
-            python_env=req.script_python_env,
-        )
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    _validate_script_config(req.script_enabled, runtime_settings["executor_key"], req.script_worker_group_id, req.script_profile_key)
 
     with db.transaction() as conn:
         db.execute_update(
@@ -623,17 +401,7 @@ def create_app(
             "SELECT * FROM remote_app WHERE name = %(name)s ORDER BY id DESC LIMIT 1",
             {"name": req.name}, fetch_one=True, conn=conn,
         )
-        _upsert_catalog_bindings(
-            app,
-            script_enabled=req.script_enabled,
-            script_profile_key=req.script_profile_key,
-            script_executor_key=runtime_settings["executor_key"],
-            script_worker_group_id=req.script_worker_group_id,
-            script_scratch_root=req.script_scratch_root,
-            script_python_executable=runtime_settings["python_executable"],
-            script_python_env=runtime_settings["python_env"],
-            conn=conn,
-        )
+        _upsert_catalog_bindings(app, conn=conn)
         app = _get_app_admin_row(int(app["id"]), conn=conn)
     _emit_admin_event(
         AppCatalogMutatedEvent(
@@ -669,45 +437,6 @@ def update_app(
     if "pool_id" in updates:
         _ensure_pool_exists(updates["pool_id"])
     _validate_app_security_config({**existing, **updates})
-    script_updates = {
-        key: updates.pop(key)
-        for key in ("script_enabled", "script_profile_key", "script_executor_key", "script_worker_group_id", "script_scratch_root")
-        if key in updates
-    }
-    for key in ("script_python_executable", "script_python_env"):
-        if key in updates:
-            script_updates[key] = updates.pop(key)
-
-    merged_script = None
-    if script_updates:
-        current_script = _get_app_admin_row(app_id) or {}
-        merged_script = {
-            "script_enabled": script_updates.get("script_enabled", current_script.get("script_enabled")),
-            "script_profile_key": script_updates.get("script_profile_key", current_script.get("script_profile_key")),
-            "script_executor_key": script_updates.get("script_executor_key", current_script.get("script_executor_key")),
-            "script_worker_group_id": script_updates.get("script_worker_group_id", current_script.get("script_worker_group_id")),
-            "script_scratch_root": script_updates.get("script_scratch_root", current_script.get("script_scratch_root")),
-            "script_python_executable": script_updates.get("script_python_executable", current_script.get("script_python_executable")),
-            "script_python_env": script_updates.get("script_python_env", current_script.get("script_python_env")),
-        }
-        try:
-            runtime_settings = _build_script_runtime_config(
-                script_profile_key=merged_script.get("script_profile_key"),
-                executor_key=merged_script.get("script_executor_key"),
-                python_executable=merged_script.get("script_python_executable"),
-                python_env=merged_script.get("script_python_env"),
-            )
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-        merged_script["script_executor_key"] = runtime_settings["executor_key"]
-        merged_script["script_python_executable"] = runtime_settings["python_executable"]
-        merged_script["script_python_env"] = runtime_settings["python_env"]
-        _validate_script_config(
-            merged_script.get("script_enabled"),
-            merged_script.get("script_executor_key"),
-            merged_script.get("script_worker_group_id"),
-            merged_script.get("script_profile_key"),
-        )
 
     # 构建动态 SET 子句
     _BOOL_COLUMNS = {
@@ -732,17 +461,7 @@ def update_app(
         app_row = db.execute_query(
             "SELECT * FROM remote_app WHERE id = %(id)s", {"id": app_id}, fetch_one=True, conn=conn,
         )
-        _upsert_catalog_bindings(
-            app_row,
-            script_enabled=merged_script.get("script_enabled") if merged_script else None,
-            script_profile_key=merged_script.get("script_profile_key") if merged_script else None,
-            script_executor_key=merged_script.get("script_executor_key") if merged_script else None,
-            script_worker_group_id=merged_script.get("script_worker_group_id") if merged_script else None,
-            script_scratch_root=merged_script.get("script_scratch_root") if merged_script else None,
-            script_python_executable=merged_script.get("script_python_executable") if merged_script else None,
-            script_python_env=merged_script.get("script_python_env") if merged_script else None,
-            conn=conn,
-        )
+        _upsert_catalog_bindings(app_row, conn=conn)
     _emit_admin_event(
         AppCatalogMutatedEvent(
             action="admin_update_app",
@@ -780,17 +499,7 @@ def delete_app(
         app_row = db.execute_query(
             "SELECT * FROM remote_app WHERE id = %(id)s", {"id": app_id}, fetch_one=True, conn=conn,
         )
-        _upsert_catalog_bindings(
-            app_row,
-            script_enabled=False,
-            script_profile_key=None,
-            script_executor_key=None,
-            script_worker_group_id=None,
-            script_scratch_root=None,
-            script_python_executable=None,
-            script_python_env=None,
-            conn=conn,
-        )
+        _upsert_catalog_bindings(app_row, conn=conn)
     _emit_admin_event(
         AppCatalogMutatedEvent(
             action="admin_delete_app",

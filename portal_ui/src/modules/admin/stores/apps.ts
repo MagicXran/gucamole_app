@@ -6,16 +6,12 @@ import {
   deleteAdminApp,
   listAdminApps,
   listAdminPools,
-  listAdminScriptProfiles,
-  listAdminWorkerGroups,
   updateAdminApp,
 } from '@/modules/admin/services/api/apps'
 import type {
   AdminAppFormPayload,
   AdminAppRecord,
   AdminPoolRecord,
-  AdminScriptProfile,
-  AdminWorkerGroup,
   PoolAttachments,
 } from '@/modules/admin/types/apps'
 
@@ -40,8 +36,6 @@ export function clonePoolAttachments(payload: PoolAttachments): PoolAttachments 
 export const useAdminAppsStore = defineStore('admin-apps', () => {
   const items = ref<AdminAppRecord[]>([])
   const pools = ref<AdminPoolRecord[]>([])
-  const workerGroups = ref<AdminWorkerGroup[]>([])
-  const scriptProfiles = ref<AdminScriptProfile[]>([])
   const loading = ref(false)
   const saving = ref(false)
   const errorMessage = ref('')
@@ -69,26 +63,8 @@ export const useAdminAppsStore = defineStore('admin-apps', () => {
     }
   }
 
-  async function loadWorkerGroups() {
-    try {
-      const response = await listAdminWorkerGroups()
-      workerGroups.value = response.data.items
-    } catch {
-      workerGroups.value = []
-    }
-  }
-
-  async function loadScriptProfiles() {
-    try {
-      const response = await listAdminScriptProfiles()
-      scriptProfiles.value = response.data.items
-    } catch {
-      scriptProfiles.value = []
-    }
-  }
-
   async function bootstrap() {
-    await Promise.all([loadApps(), loadPools(), loadWorkerGroups(), loadScriptProfiles()])
+    await Promise.all([loadApps(), loadPools()])
   }
 
   async function saveApp(appId: number | null, payload: AdminAppFormPayload) {
@@ -125,15 +101,11 @@ export const useAdminAppsStore = defineStore('admin-apps', () => {
   return {
     items,
     pools,
-    workerGroups,
-    scriptProfiles,
     loading,
     saving,
     errorMessage,
     bootstrap,
     loadApps,
-    loadWorkerGroups,
-    loadScriptProfiles,
     saveApp,
     removeApp,
   }

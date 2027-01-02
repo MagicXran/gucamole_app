@@ -392,19 +392,6 @@ def _load_admin_router_module():
     fake_pool_service.ResourcePoolService = FakeResourcePoolService
     sys.modules["backend.resource_pool_service"] = fake_pool_service
 
-    fake_script_profiles = types.ModuleType("backend.script_profiles")
-    fake_script_profiles.get_script_profile = lambda *args, **kwargs: None
-    fake_script_profiles.list_script_profiles = lambda: []
-    fake_script_profiles.resolve_script_runtime_settings = (
-        lambda **kwargs: {
-            "executor_key": kwargs.get("script_executor_key"),
-            "python_executable": kwargs.get("python_executable"),
-            "python_env": kwargs.get("python_env"),
-            "runtime_config": {},
-        }
-    )
-    sys.modules["backend.script_profiles"] = fake_script_profiles
-
     sys.modules.pop("backend.admin_router", None)
     admin_module = importlib.import_module("backend.admin_router")
 

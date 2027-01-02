@@ -107,7 +107,7 @@ function iconKind(key: string): string {
   if (key.includes('booking')) return 'bookings'
   if (key.includes('case')) return 'cases'
   if (key.includes('resource') || key.includes('pool') || key.includes('app')) return 'resources'
-  if (key.includes('operation') || key.includes('monitor') || key.includes('queue') || key.includes('worker')) return 'operations'
+  if (key.includes('operation') || key.includes('monitor') || key.includes('queue')) return 'operations'
   if (key.includes('access') || key.includes('user') || key.includes('acl')) return 'access'
   return 'insights'
 }

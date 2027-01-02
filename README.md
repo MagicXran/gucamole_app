@@ -15,12 +15,10 @@
 6. 浏览器进入 Guacamole RemoteApp 会话。
 7. Windows 只显示被发布的应用窗口，而不是默认提供完整桌面。
 
-系统目前同时包含两个执行平面：
+系统目前同时包含两类执行能力：
 
-- **GUI RemoteApp 平面**：Guacamole + guacd + Windows RDP/RemoteApp 主机。
-- **脚本任务平面（可选）**：Portal 任务队列 + 独立 Windows Worker 节点。
-
-GUI RemoteApp 启动不依赖 Worker；Worker 只处理脚本任务、输入快照和结果回传。
+- **GUI RemoteApp 平面**：远程会话网关 + guacd + Windows RDP/RemoteApp 主机（商业仿真软件与用户上传的 Windows `.exe` 应用）。
+- **多机调度与容器平面**：`app_execution_node` 多机执行节点与本机 Linux 受限容器（支持自研 Linux GUI/TUI/批处理应用及 H5/Web SDK 任务监控）。
 
 ## 2. 当前安全目标与边界
 

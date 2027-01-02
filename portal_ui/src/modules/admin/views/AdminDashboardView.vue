@@ -37,7 +37,7 @@ function adminSummary(path?: string) {
     return '容量池并发配置、长时仿真窗口保持策略与 RemoteApp 运行实例维护。'
   }
   if (path === '/admin/operations') {
-    return '在线仿真会话实时监控与回收、排队调度及可选脚本 Worker 状态。'
+    return '在线仿真会话实时监控与回收、排队调度状态管理。'
   }
   if (path === '/admin/access') {
     return '用户账号、个人空间配额与按用户/按软件双向访问授权管理。'
@@ -52,7 +52,7 @@ function adminSummary(path?: string) {
     return '软件热度、案例活跃度、用户与部门排行。'
   }
   if (path === '/admin/apps') {
-    return '运行实例配置、脚本绑定、健康状态和容量池归属。'
+    return '运行实例配置、健康状态和容量池归属。'
   }
   if (path === '/admin/users') {
     return '账号、改密、配额、管理员权限。'
@@ -65,9 +65,6 @@ function adminSummary(path?: string) {
   }
   if (path === '/admin/monitor') {
     return '会话活跃度、资源占用、实时态势。'
-  }
-  if (path === '/admin/workers') {
-    return '节点组、节点状态、执行侧健康度。'
   }
   if (path === '/admin/audit') {
     return '按用户、动作、日期检索操作痕迹。'

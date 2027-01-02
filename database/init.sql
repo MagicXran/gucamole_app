@@ -342,45 +342,14 @@ CREATE TABLE IF NOT EXISTS app_attachment (
     FOREIGN KEY (pool_id) REFERENCES resource_pool(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 应用脚本预设
-CREATE TABLE IF NOT EXISTS remote_app_script_profile (
-    id                   BIGINT PRIMARY KEY AUTO_INCREMENT,
-    remote_app_id        BIGINT       NOT NULL,
-    is_enabled           TINYINT(1)   NOT NULL DEFAULT 0,
-    executor_key         VARCHAR(100) NOT NULL COMMENT 'python_api/command_statusfile',
-    scratch_root         VARCHAR(500) DEFAULT NULL,
-    artifact_policy_json JSON         DEFAULT NULL,
-    log_policy_json      JSON         DEFAULT NULL,
-    created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_remote_app_script_profile (remote_app_id),
-    INDEX idx_script_profile_enabled (is_enabled),
-    FOREIGN KEY (remote_app_id) REFERENCES remote_app(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Worker 节点组
-CREATE TABLE IF NOT EXISTS worker_group (
-    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
-    group_key       VARCHAR(100) NOT NULL,
-    name            VARCHAR(200) NOT NULL,
-    description     VARCHAR(500) DEFAULT NULL,
-    is_active       TINYINT(1)   NOT NULL DEFAULT 1,
-    max_claim_batch INT          NOT NULL DEFAULT 1,
-    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_worker_group_key (group_key),
-    INDEX idx_worker_group_active (is_active)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- 应用绑定（GUI RemoteApp / Worker 脚本 等）
+-- 应用绑定（GUI RemoteApp / 外部 Web 等）
 CREATE TABLE IF NOT EXISTS app_binding (
     id                     BIGINT PRIMARY KEY AUTO_INCREMENT,
     app_id                 BIGINT       NOT NULL,
-    binding_kind           VARCHAR(50)  NOT NULL COMMENT 'gui_remoteapp/worker_script/external_web',
+    binding_kind           VARCHAR(50)  NOT NULL COMMENT 'gui_remoteapp/external_web',
     name                   VARCHAR(200) NOT NULL,
     remote_app_id          BIGINT       DEFAULT NULL,
     resource_pool_id       BIGINT       DEFAULT NULL,
-    worker_group_id        BIGINT       DEFAULT NULL,
     requires_resource_pool TINYINT(1)   NOT NULL DEFAULT 0,
     is_enabled             TINYINT(1)   NOT NULL DEFAULT 1,
     launch_config_json     JSON         DEFAULT NULL,
@@ -389,77 +358,9 @@ CREATE TABLE IF NOT EXISTS app_binding (
     created_at             DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at             DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_app_binding_app_kind (app_id, binding_kind),
-    INDEX idx_app_binding_group_enabled (worker_group_id, is_enabled),
     FOREIGN KEY (app_id) REFERENCES catalog_app(id) ON DELETE CASCADE,
     FOREIGN KEY (remote_app_id) REFERENCES remote_app(id) ON DELETE SET NULL,
-    FOREIGN KEY (resource_pool_id) REFERENCES resource_pool(id) ON DELETE SET NULL,
-    FOREIGN KEY (worker_group_id) REFERENCES worker_group(id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Worker 节点
-CREATE TABLE IF NOT EXISTS worker_node (
-    id                           BIGINT PRIMARY KEY AUTO_INCREMENT,
-    agent_id                     VARCHAR(64)  NOT NULL,
-    group_id                     BIGINT       NOT NULL,
-    display_name                 VARCHAR(200) DEFAULT NULL,
-    expected_hostname            VARCHAR(255) NOT NULL,
-    hostname                     VARCHAR(255) DEFAULT NULL,
-    machine_fingerprint          VARCHAR(128) DEFAULT NULL,
-    agent_version                VARCHAR(50)  DEFAULT NULL,
-    os_type                      VARCHAR(50)  NOT NULL DEFAULT 'windows',
-    os_version                   VARCHAR(100) DEFAULT NULL,
-    scratch_root                 VARCHAR(500) DEFAULT NULL,
-    workspace_share              VARCHAR(500) DEFAULT NULL,
-    max_concurrent_tasks         INT          NOT NULL DEFAULT 1,
-    status                       VARCHAR(30)  NOT NULL DEFAULT 'pending_enrollment' COMMENT 'pending_enrollment/active/offline/disabled/revoked',
-    last_seen_at                 DATETIME     DEFAULT NULL,
-    last_heartbeat_at            DATETIME     DEFAULT NULL,
-    last_ip                      VARCHAR(45)  DEFAULT NULL,
-    last_error                   VARCHAR(500) DEFAULT NULL,
-    runtime_state_json           JSON         DEFAULT NULL,
-    supported_executor_keys_json JSON         DEFAULT NULL,
-    capabilities_json            JSON         DEFAULT NULL,
-    created_at                   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at                   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_worker_agent_id (agent_id),
-    UNIQUE KEY uk_worker_group_expected_hostname (group_id, expected_hostname),
-    INDEX idx_worker_group_status (group_id, status),
-    FOREIGN KEY (group_id) REFERENCES worker_group(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Worker 注册码
-CREATE TABLE IF NOT EXISTS worker_enrollment (
-    id               BIGINT PRIMARY KEY AUTO_INCREMENT,
-    worker_node_id   BIGINT       NOT NULL,
-    token_hash       CHAR(64)     NOT NULL,
-    status           VARCHAR(20)  NOT NULL DEFAULT 'issued' COMMENT 'issued/consumed/expired/revoked',
-    issued_by        BIGINT       DEFAULT NULL,
-    issued_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at       DATETIME     NOT NULL,
-    consumed_at      DATETIME     DEFAULT NULL,
-    consumed_from_ip VARCHAR(45)  DEFAULT NULL,
-    revoked_at       DATETIME     DEFAULT NULL,
-    created_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_worker_enrollment_hash (token_hash),
-    INDEX idx_worker_enrollment_status (worker_node_id, status),
-    FOREIGN KEY (worker_node_id) REFERENCES worker_node(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Worker 访问令牌
-CREATE TABLE IF NOT EXISTS worker_auth_token (
-    id            BIGINT PRIMARY KEY AUTO_INCREMENT,
-    worker_node_id BIGINT      NOT NULL,
-    token_hash    CHAR(64)     NOT NULL,
-    status        VARCHAR(20)  NOT NULL DEFAULT 'active' COMMENT 'active/rotated/revoked',
-    issued_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at    DATETIME     DEFAULT NULL,
-    revoked_at    DATETIME     DEFAULT NULL,
-    last_used_at  DATETIME     DEFAULT NULL,
-    last_used_ip  VARCHAR(45)  DEFAULT NULL,
-    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_worker_auth_token_hash (token_hash),
-    INDEX idx_worker_auth_node_status (worker_node_id, status),
-    FOREIGN KEY (worker_node_id) REFERENCES worker_node(id) ON DELETE CASCADE
+    FOREIGN KEY (resource_pool_id) REFERENCES resource_pool(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 平台任务
@@ -469,11 +370,9 @@ CREATE TABLE IF NOT EXISTS platform_task (
     user_id             BIGINT        NOT NULL,
     app_id              BIGINT        DEFAULT NULL,
     binding_id          BIGINT        DEFAULT NULL,
-    task_kind           VARCHAR(50)   NOT NULL COMMENT 'script_run/gui_launch_request/external_app_task',
+    task_kind           VARCHAR(50)   NOT NULL COMMENT 'gui_launch_request/external_app_task',
     executor_key        VARCHAR(100)  DEFAULT NULL,
     resource_pool_id    BIGINT        DEFAULT NULL,
-    worker_group_id     BIGINT        DEFAULT NULL,
-    worker_node_id      BIGINT        DEFAULT NULL,
     requested_runtime_id BIGINT       DEFAULT NULL,
     assigned_runtime_id BIGINT        DEFAULT NULL,
     entry_path          VARCHAR(1000) DEFAULT NULL,
@@ -493,13 +392,10 @@ CREATE TABLE IF NOT EXISTS platform_task (
     ended_at            DATETIME      DEFAULT NULL,
     UNIQUE KEY uk_platform_task_task_id (task_id),
     INDEX idx_platform_task_status (status, created_at),
-    INDEX idx_platform_task_worker (worker_node_id, status),
     INDEX idx_platform_task_pool (resource_pool_id, status),
     FOREIGN KEY (app_id) REFERENCES catalog_app(id) ON DELETE SET NULL,
     FOREIGN KEY (binding_id) REFERENCES app_binding(id) ON DELETE SET NULL,
     FOREIGN KEY (resource_pool_id) REFERENCES resource_pool(id) ON DELETE SET NULL,
-    FOREIGN KEY (worker_group_id) REFERENCES worker_group(id) ON DELETE SET NULL,
-    FOREIGN KEY (worker_node_id) REFERENCES worker_node(id) ON DELETE SET NULL,
     FOREIGN KEY (requested_runtime_id) REFERENCES remote_app(id) ON DELETE SET NULL,
     FOREIGN KEY (assigned_runtime_id) REFERENCES remote_app(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

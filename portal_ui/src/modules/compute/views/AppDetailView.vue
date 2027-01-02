@@ -27,10 +27,6 @@
           <dt>排队</dt>
           <dd>{{ app.queued_count }}</dd>
         </div>
-        <div>
-          <dt>脚本模式</dt>
-          <dd>{{ app.supports_script ? app.script_status_label || '已配置' : '未配置' }}</dd>
-        </div>
       </dl>
 
       <section class="app-detail__attachments">

@@ -3,7 +3,7 @@
     <header class="admin-apps-view__header">
       <div>
         <h1>运行实例管理</h1>
-        <p>维护具体 RemoteApp/RDP 运行实例、脚本绑定和容量池归属。</p>
+        <p>维护具体 RemoteApp/RDP 运行实例和容量池归属。</p>
       </div>
       <button
         v-if="isAdmin"
@@ -62,8 +62,6 @@
       :mode="dialogMode"
       :saving="adminAppsStore.saving"
       :pools="adminAppsStore.pools"
-      :worker-groups="adminAppsStore.workerGroups"
-      :script-profiles="adminAppsStore.scriptProfiles"
       :initial-app="selectedApp"
       @close="closeDialog"
       @submit="handleSubmit"

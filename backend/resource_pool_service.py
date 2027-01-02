@@ -535,8 +535,6 @@ class ResourcePoolService:
                 a.app_kind,
                 a.protocol,
                 a.member_max_concurrent AS max_concurrent,
-                COALESCE(sp.is_enabled, 0) AS supports_script,
-                CASE WHEN COALESCE(sp.is_enabled, 0) = 1 THEN a.id ELSE NULL END AS script_runtime_id,
                 COALESCE(h.health_status, 'unknown') AS runtime_health_status,
                 COALESCE(h.consecutive_failures, 0) AS runtime_consecutive_failures,
                 h.cooldown_until AS runtime_cooldown_until,
@@ -546,8 +544,6 @@ class ResourcePoolService:
             JOIN remote_app_acl acl
               ON acl.app_id = a.id
              AND acl.user_id = %(user_id)s
-            LEFT JOIN remote_app_script_profile sp
-              ON sp.remote_app_id = a.id
             LEFT JOIN active_session s
               ON s.app_id = a.id
              AND s.status IN ('active', 'reclaim_pending')
@@ -563,7 +559,7 @@ class ResourcePoolService:
                   )
               )
             GROUP BY a.id, a.name, a.icon, a.app_kind, a.protocol, a.member_max_concurrent,
-                     sp.is_enabled, h.health_status, h.consecutive_failures, h.cooldown_until, h.last_failure_reason
+                     h.health_status, h.consecutive_failures, h.cooldown_until, h.last_failure_reason
             ORDER BY a.name ASC, a.id ASC
             """,
             {"user_id": user_id},
@@ -595,8 +591,6 @@ class ResourcePoolService:
                     "app_kind": str(row.get("app_kind") or "commercial_software"),
                     "protocol": str(row.get("protocol") or "rdp"),
                     "supports_gui": True,
-                    "supports_script": bool(row.get("supports_script")),
-                    "script_runtime_id": int(row["script_runtime_id"]) if row.get("script_runtime_id") else None,
                     "runtime_health_status": health["status"],
                     "runtime_health_status_label": health["label"],
                     "runtime_health_status_tone": health["tone"],
@@ -686,8 +680,6 @@ class ResourcePoolService:
                 p.icon,
                 MAX(a.app_kind) AS app_kind,
                 MAX(a.protocol) AS protocol,
-                MAX(COALESCE(sp.is_enabled, 0)) AS supports_script,
-                MIN(CASE WHEN COALESCE(sp.is_enabled, 0) = 1 THEN a.id ELSE NULL END) AS script_runtime_id,
                 p.max_concurrent,
                 COUNT(DISTINCT CASE WHEN s.status IN ('active', 'reclaim_pending') THEN s.id END) AS active_count,
                 COUNT(DISTINCT CASE WHEN q.status IN ('queued', 'ready', 'launching') THEN q.id END) AS queued_count
@@ -698,8 +690,6 @@ class ResourcePoolService:
             JOIN remote_app_acl acl
               ON acl.app_id = a.id
              AND acl.user_id = %(user_id)s
-            LEFT JOIN remote_app_script_profile sp
-              ON sp.remote_app_id = a.id
             LEFT JOIN active_session s
               ON s.pool_id = p.id
              AND s.status IN ('active', 'reclaim_pending')
@@ -740,8 +730,6 @@ class ResourcePoolService:
                 "app_kind": str(row.get("app_kind") or "commercial_software"),
                 "protocol": str(row.get("protocol") or "rdp"),
                 "supports_gui": True,
-                "supports_script": bool(row.get("supports_script")),
-                "script_runtime_id": int(row["script_runtime_id"]) if row.get("script_runtime_id") else None,
                 "runtime_health_status": runtime_health["status"],
                 "runtime_health_status_label": "有可用成员" if member else "无健康成员",
                 "runtime_health_status_tone": "success" if member else "danger",

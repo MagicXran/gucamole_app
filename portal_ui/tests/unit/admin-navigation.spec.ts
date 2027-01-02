@@ -26,7 +26,6 @@ const adminMenuTree = [
       { key: 'admin-acl', title: '权限管理', path: '/admin/acl' },
       { key: 'admin-queues', title: '任务调度', path: '/admin/queues' },
       { key: 'admin-monitor', title: '资源监控', path: '/admin/monitor' },
-      { key: 'admin-workers', title: 'Worker状态', path: '/admin/workers' },
       { key: 'admin-audit', title: '审计日志', path: '/admin/audit' },
     ],
   },
@@ -68,7 +67,6 @@ describe('admin navigation shell', () => {
     expect(navigationStore.resolveBreadcrumb('/admin/acl')).toEqual(['系统管理', '权限管理'])
     expect(navigationStore.resolveBreadcrumb('/admin/queues')).toEqual(['系统管理', '任务调度'])
     expect(navigationStore.resolveBreadcrumb('/admin/monitor')).toEqual(['系统管理', '资源监控'])
-    expect(navigationStore.resolveBreadcrumb('/admin/workers')).toEqual(['系统管理', 'Worker状态'])
     expect(navigationStore.resolveBreadcrumb('/admin/audit')).toEqual(['系统管理', '审计日志'])
 
     const wrapper = mount(PortalSidebar, {
@@ -130,10 +128,6 @@ describe('admin navigation shell', () => {
 
     await router.push('/admin/monitor')
     expect(router.currentRoute.value.path).toBe('/admin/monitor')
-    expect(router.currentRoute.value.matched).toHaveLength(2)
-
-    await router.push('/admin/workers')
-    expect(router.currentRoute.value.path).toBe('/admin/workers')
     expect(router.currentRoute.value.matched).toHaveLength(2)
 
     await router.push('/admin/audit')

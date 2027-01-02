@@ -4,8 +4,6 @@ import type {
   AdminAppFormPayload,
   AdminAppRecord,
   AdminPoolRecord,
-  AdminScriptProfilesResponse,
-  AdminWorkerGroupsResponse,
 } from '@/modules/admin/types/apps'
 
 export function listAdminApps() {
@@ -26,12 +24,4 @@ export function deleteAdminApp(appId: number) {
 
 export function listAdminPools() {
   return http.get<AdminPoolRecord[]>('/api/admin/pools')
-}
-
-export function listAdminWorkerGroups() {
-  return http.get<AdminWorkerGroupsResponse>('/api/admin/workers/groups')
-}
-
-export function listAdminScriptProfiles() {
-  return http.get<AdminScriptProfilesResponse>('/api/admin/script-profiles')
 }

@@ -51,22 +51,16 @@ def _get_runtime_config():
 
 
 def _run_pool_and_worker_maintenance() -> None:
-    """周期性资源池会话清理、Worker 对账与队首放行。"""
+    """周期性资源池会话清理、执行租约回收与队首放行。"""
     from backend.monitor import (
         cleanup_stale_sessions,
         cleanup_idle_sessions,
         dispatch_ready_queue_entries,
         probe_runtime_health,
     )
-    from backend.worker_monitor import (
-        reconcile_offline_workers,
-        reconcile_stalled_assigned_tasks,
-    )
 
     cleanup_stale_sessions()
     cleanup_idle_sessions()
-    reconcile_offline_workers()
-    reconcile_stalled_assigned_tasks()
     try:
         from backend.admin_execution_node_router import execution_node_service
         from backend.linux_container_runner import linux_container_runner
@@ -264,7 +258,6 @@ def create_app() -> FastAPI:
     from backend.admin_pool_router import router as admin_pool_router
     from backend.admin_sdk_router import router as admin_sdk_router
     from backend.admin_user_app_router import router as admin_user_app_router
-    from backend.admin_worker_router import router as admin_worker_router
     from backend.app_attachment_router import router as app_attachment_router
     from backend.app_sdk_gateway_router import router as app_sdk_gateway_router
     from backend.booking_router import router as booking_router
@@ -277,7 +270,6 @@ def create_app() -> FastAPI:
     from backend.file_router import router as file_router
     from backend.task_router import router as task_router
     from backend.user_app_router import router as user_app_router
-    from backend.worker_router import router as worker_router
 
     app = FastAPI(
         title="仿真计算统一门户",
@@ -324,14 +316,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_pool_router)
     app.include_router(admin_sdk_router)
     app.include_router(admin_user_app_router)
-    app.include_router(admin_worker_router)
     app.include_router(monitor_router)
     app.include_router(admin_monitor_router)
     app.include_router(dataset_router)
     app.include_router(file_router)
     app.include_router(task_router)
     app.include_router(user_app_router)
-    app.include_router(worker_router)
 
     _mount_portal_frontend(app)
     return app

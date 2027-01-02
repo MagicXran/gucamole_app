@@ -132,19 +132,6 @@ def _load_admin_router_module():
     fake_pool_service.ResourcePoolService = FakeResourcePoolService
     sys.modules["backend.resource_pool_service"] = fake_pool_service
 
-    fake_script_profiles = types.ModuleType("backend.script_profiles")
-    fake_script_profiles.get_script_profile = lambda *args, **kwargs: None
-    fake_script_profiles.list_script_profiles = lambda *args, **kwargs: []
-    fake_script_profiles.resolve_script_runtime_settings = (
-        lambda **kwargs: {
-            "executor_key": kwargs.get("script_executor_key"),
-            "python_executable": kwargs.get("python_executable"),
-            "python_env": kwargs.get("python_env"),
-            "runtime_config": {},
-        }
-    )
-    sys.modules["backend.script_profiles"] = fake_script_profiles
-
     fake_drive_quota = types.ModuleType("backend.drive_quota")
     fake_drive_quota.DEFAULT_QUOTA_BYTES = 10 * 1024 * 1024 * 1024
     fake_drive_quota._get_usage_sync = lambda user_id: 1024

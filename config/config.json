@@ -60,26 +60,5 @@
     "chunk_size_mb": 10,
     "usage_cache_seconds": 60,
     "cleanup_stale_uploads_hours": 24
-  },
-  "script_profiles": {
-    "ansys_mapdl": {
-      "adapter_key": "ansys_mapdl",
-      "display_name": "ANSYS MAPDL",
-      "description": "适用于 PyMAPDL 驱动的 Python 脚本任务，要求 Worker 上已安装对应 Python 环境和 ANSYS。",
-      "executor_key": "python_api",
-      "python_executable": "",
-      "python_executable_env": "PORTAL_SCRIPT_PROFILE_ANSYS_MAPDL_PYTHON",
-      "python_env": {
-        "ANSYS_WORKDIR": "C:\\portal_worker_agent\\scratch\\ansys_mapdl"
-      }
-    },
-    "abaqus_cli": {
-      "adapter_key": "abaqus_cli",
-      "display_name": "Abaqus CLI",
-      "description": "适用于命令行批处理型求解任务，通常由 bat/cmd 或 Python 脚本调用。",
-      "executor_key": "command_statusfile",
-      "python_executable": "",
-      "python_env": {}
-    }
   }
 }

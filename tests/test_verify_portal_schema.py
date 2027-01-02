@@ -64,10 +64,7 @@ def test_verify_schema_reports_missing_tables_and_columns():
     assert "missing table: resource_pool" in problems
     assert "missing table: launch_queue" in problems
     assert "missing table: portal_runtime_setting" in problems
-    assert "missing table: worker_group" in problems
-    assert "missing table: worker_node" in problems
     assert "missing table: remote_app_health" in problems
-    assert "missing table: remote_app_script_profile" in problems
     assert "missing table: app_binding" in problems
     assert "missing table: app_attachment" in problems
     assert "missing table: booking_register" in problems
@@ -140,6 +137,9 @@ def test_verify_schema_reports_security_mode_violations():
     assert "column default should be restricted_remoteapp: remote_app.security_mode" in problems
     assert "vscode_control_profile" not in REQUIRED_TABLES
     assert "vscode_control_profile_id" not in REQUIRED_COLUMNS["remote_app"]
+    for dropped in ("worker_group", "worker_node", "worker_enrollment", "worker_auth_token", "remote_app_script_profile"):
+        assert dropped not in REQUIRED_TABLES
+    assert "worker_group_id" not in REQUIRED_COLUMNS["app_binding"]
 
 
 def test_check_live_schema_redacts_connection_error_details():
@@ -179,7 +179,7 @@ def test_connect_live_uses_short_connection_timeout(monkeypatch):
     assert captured["kwargs"]["connection_timeout"] == 5
 
 
-def test_init_sql_creates_worker_group_before_app_binding():
+def test_init_sql_omits_removed_worker_tables():
     repo_root = Path(__file__).resolve().parents[1]
 
     for sql_path in (
@@ -187,10 +187,9 @@ def test_init_sql_creates_worker_group_before_app_binding():
         repo_root / "deploy" / "initdb" / "01-portal-init.sql",
     ):
         sql_text = sql_path.read_text(encoding="utf-8")
-        worker_group_index = sql_text.index("CREATE TABLE IF NOT EXISTS worker_group")
-        app_binding_index = sql_text.index("CREATE TABLE IF NOT EXISTS app_binding")
-
-        assert worker_group_index < app_binding_index, f"{sql_path} 里 app_binding 先于 worker_group，冷启动会炸"
+        assert "CREATE TABLE IF NOT EXISTS app_binding" in sql_text
+        for dropped in ("worker_group", "worker_node", "worker_enrollment", "worker_auth_token", "remote_app_script_profile"):
+            assert f"CREATE TABLE IF NOT EXISTS {dropped}" not in sql_text
 
 
 def test_portal_ui_support_migration_defines_required_schema():

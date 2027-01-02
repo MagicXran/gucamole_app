@@ -273,27 +273,6 @@ describe('AdminAppsView', () => {
             queued_count: 0,
           },
         ],
-        workerGroups: [
-          {
-            id: 3,
-            group_key: 'solver',
-            name: '求解节点组',
-            description: '',
-            node_count: 1,
-            active_node_count: 1,
-            is_active: true,
-          },
-        ],
-        scriptProfiles: [
-          {
-            profile_key: 'ansys_mapdl',
-            display_name: 'ANSYS MAPDL',
-            description: 'MAPDL 脚本任务',
-            executor_key: 'python_api',
-            python_executable: 'C:\\Python311\\python.exe',
-            python_env: { LICENSE_SERVER: '10.0.0.8' },
-          },
-        ],
         initialApp: {
           id: 9,
           name: 'Fluent',
@@ -327,14 +306,6 @@ describe('AdminAppsView', () => {
           pool_id: 7,
           member_max_concurrent: 1,
           is_active: true,
-          script_enabled: true,
-          script_profile_key: 'ansys_mapdl',
-          script_profile_name: 'ANSYS MAPDL',
-          script_executor_key: 'python_api',
-          script_worker_group_id: 3,
-          script_scratch_root: 'D:\\scratch',
-          script_python_executable: 'C:\\Python311\\python.exe',
-          script_python_env: { LICENSE_SERVER: '10.0.0.8' },
         },
       },
     })
@@ -343,11 +314,10 @@ describe('AdminAppsView', () => {
     expect((wrapper.get('[data-testid="admin-app-security"]').element as HTMLSelectElement).value).toBe('nla')
     expect((wrapper.get('[data-testid="admin-app-color-depth"]').element as HTMLSelectElement).value).toBe('24')
     expect((wrapper.get('[data-testid="admin-app-disable-upload"]').element as HTMLSelectElement).value).toBe('1')
-    expect((wrapper.get('[data-testid="admin-app-script-profile"]').element as HTMLSelectElement).value).toBe('ansys_mapdl')
+    expect(wrapper.find('[data-testid="admin-app-script-profile"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="admin-app-rdp-username"]').setValue('new-user')
     await wrapper.get('[data-testid="admin-app-disable-download"]').setValue('0')
-    await wrapper.get('[data-testid="admin-app-script-python-env"]').setValue('{"LICENSE_SERVER":"10.0.0.9"}')
     await wrapper.get('[data-testid="admin-app-submit"]').trigger('click')
 
     const submitPayload = wrapper.emitted('submit')?.[0]?.[0]
@@ -367,13 +337,6 @@ describe('AdminAppsView', () => {
         disable_upload: 1,
         timezone: 'Asia/Shanghai',
         keyboard_layout: 'zh-cn-qwerty',
-        script_enabled: true,
-        script_profile_key: 'ansys_mapdl',
-        script_executor_key: 'python_api',
-        script_worker_group_id: 3,
-        script_scratch_root: 'D:\\scratch',
-        script_python_executable: 'C:\\Python311\\python.exe',
-        script_python_env: { LICENSE_SERVER: '10.0.0.9' },
       }),
     })
     expect(submitPayload).not.toHaveProperty('attachments')
@@ -387,8 +350,6 @@ describe('AdminAppsView', () => {
         mode: 'create',
         saving: false,
         pools: [],
-        workerGroups: [],
-        scriptProfiles: [],
         initialApp: null,
       },
     })

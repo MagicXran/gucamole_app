@@ -62,11 +62,6 @@ export const adminRoutes: RouteRecordRaw[] = [
     meta: { requiresAdmin: true },
   },
   {
-    path: '/admin/workers',
-    component: () => import('@/modules/admin/views/AdminWorkersView.vue'),
-    meta: { requiresAdmin: true },
-  },
-  {
     path: '/admin/audit',
     component: () => import('@/modules/admin/views/AdminAuditView.vue'),
     meta: { requiresAdmin: true },

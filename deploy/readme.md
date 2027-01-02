@@ -47,13 +47,12 @@ flowchart LR
 
 | 组件 | 作用 |
 |---|---|
-| `nginx` | 对外统一入口，转发 `/api`、`/guacamole/`、静态页 |
-| `portal-backend` | FastAPI 门户后端，负责认证、RemoteApp 启动、任务编排 |
-| `guac-web` | Guacamole Web 前端和 token 接收端 |
+| `nginx` | 对外统一入口，转发 `/api`、`/remote-session/`、静态页 |
+| `portal-backend` | FastAPI 门户后端，负责认证、RemoteApp 启动、多机调度与任务网关 |
+| `guac-web` | 远程会话 Web 前端和 token 接收端 |
 | `guacd` | RDP 协议代理 |
 | `guac-sql` | MySQL，存 Guacamole 核心库和 Portal 业务库 |
 | `/drive` | 用户文件、任务快照、任务输出 |
-| Worker 节点 | 独立 Windows 主机，执行脚本任务 |
 
 ## 4. 包内容
 
@@ -289,13 +288,12 @@ TZ=Asia/Shanghai
 - 门户能登录但看不到应用
 - 看得到应用但排队异常
 
-### 11.3 如果启用脚本任务，还要核对 Worker 相关表
+### 11.3 自研应用与多机调度相关表
 
 - `app_binding`
-- `worker_group`
-- `worker_node`
-- `worker_enrollment`
-- `worker_auth_token`
+- `app_execution_node`
+- `app_execution_lease`
+- `platform_task`
 
 ## 12. 启动步骤
 
@@ -373,25 +371,9 @@ docker compose exec -T guac-sql mysql -uroot -p你的密码 --default-character-
 3. 用户能看到应用卡片
 4. 点击 RemoteApp 能进入 Guacamole
 
-## 14. Worker 部署（仅脚本任务需要）
+## 14. 多机执行节点配置
 
-Worker 不是容器的一部分，而是独立 Windows 主机。
-
-Portal 只负责：
-
-1. 保存 Worker 节点元数据
-2. 发 enrollment token
-3. 接收心跳和任务回传
-
-如果你启用脚本任务，至少要做这些事：
-
-1. 创建 `Worker Group`
-2. 创建 `Worker Node`
-3. 保证 `expected_hostname` 与实际主机名完全一致
-4. 确认 `scratch_root`、`workspace_share` 正确
-5. 发 enrollment token
-6. 在 Worker 主机上注册
-7. 保证 Worker 进程常驻
+Windows RDS 节点通过 `app_execution_node` 管理，并在 Windows 主机安装 `scripts/windows/PortalUserAppLauncher.cs` 与 `||portal-userapp-runner` RemoteApp 别名。Linux 交互/批处理容器由门户所在 Linux 主机本机 Docker 承载（详见 `docs/2027-01-02-app-distribution-and-remote-session-architecture.md`）。
 
 ## 15. 日常运维
 
@@ -462,18 +444,18 @@ docker compose up -d --build
 6. 验证 `/health`
 7. 校验数据库和 `remote_app` 业务数据
 8. 登录门户测试 RemoteApp
-9. 如果启用脚本任务，再单独上线 Worker
+9. 按需在 Windows RDS 节点部署 `portal-userapp-runner` 启动器
 
 ## 18. 结论
 
 这项目的生产部署主线其实不复杂：
 
-- **Portal 容器栈** 负责入口、认证、RemoteApp 启动、任务编排
-- **Windows 主机** 负责真正运行 RemoteApp
-- **Worker 节点** 负责可选的脚本任务执行
+- **Portal 容器栈** 负责入口、认证、RemoteApp 启动、多机调度与任务网关
+- **Windows 主机** 负责真正运行商业软件与自研 `.exe` RemoteApp
+- **Linux 主机本机 Docker** 负责隔离运行自研 Linux 容器应用
 
 记住三句话就够了：
 
 1. **生产服务器不需要 bridge。**
 2. **生产部署优先改 `deploy/.env`，推荐从 `deploy/.env.production.example` 开始。**
-3. **别忘了改数据库里的 `remote_app.hostname` 和 Worker 元数据。**
+3. **别忘了改数据库里的 `remote_app.hostname` 和执行节点 `app_execution_node` 配置。**

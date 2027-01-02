@@ -93,9 +93,20 @@ services:
       PORTAL_ORPHAN_STALE_TIMEOUT_SECONDS: ${PORTAL_ORPHAN_STALE_TIMEOUT_SECONDS:-0}
       PORTAL_APP_PACKAGES_ROOT: /app_packages
       PORTAL_APP_SANDBOX_PORT: ${PORTAL_APP_SANDBOX_PORT:-8881}
+      PORTAL_LINUX_PROXY_ENABLED: ${PORTAL_LINUX_PROXY_ENABLED:-0}
+      PORTAL_LINUX_DOCKER_SOCKET: ${PORTAL_LINUX_DOCKER_SOCKET:-/var/run/docker.sock}
+      PORTAL_LINUX_BASE_IMAGE: ${PORTAL_LINUX_BASE_IMAGE:-nercar-portal-linux-app-base:latest}
+      PORTAL_LINUX_DOCKER_NETWORK: ${PORTAL_LINUX_DOCKER_NETWORK:-nercar-portal_default}
+      PORTAL_LINUX_MAX_CPU_CORES: ${PORTAL_LINUX_MAX_CPU_CORES:-2}
+      PORTAL_LINUX_MAX_MEMORY_MB: ${PORTAL_LINUX_MAX_MEMORY_MB:-2048}
+      PORTAL_LINUX_TMP_ROOT: /linux_tmp
+      PORTAL_HOST_APP_PACKAGES_SOURCE: ${APP_PACKAGES_SOURCE:-/data/nercar-portal/app_packages}
+      PORTAL_HOST_LINUX_TMP_SOURCE: ${LINUX_TMP_SOURCE:-/data/nercar-portal/linux_tmp}
+      PORTAL_HOST_DRIVE_SOURCE: ${GUAC_DRIVE_SOURCE:-}
     volumes:
       - ${GUAC_DRIVE_SOURCE:-guacd_drive}:/drive
       - ${APP_PACKAGES_SOURCE:-app_packages}:/app_packages
+      - ${LINUX_TMP_SOURCE:-linux_tmp}:/linux_tmp
     depends_on:
       guac-sql:
         condition: service_healthy
@@ -153,3 +164,4 @@ volumes:
   mysql_data:
   guacd_drive:
   app_packages:
+  linux_tmp:

@@ -208,6 +208,8 @@ def build_user_win_exe_connection(
     sdk_endpoint: str | None = None,
     app_token: str | None = None,
     rds_template: dict[str, Any] | None = None,
+    node_id: int | None = None,
+    connection_name_override: str | None = None,
 ) -> tuple[str, dict[str, Any], str]:
     """按 P4/P6/P7 规则将自研 win_exe 装配为 ||portal-userapp-runner Guacamole 连接。"""
     template = rds_template or _resolve_userapp_rds_template()
@@ -256,7 +258,7 @@ def build_user_win_exe_connection(
             global_disable_upload=drive_disable_upload,
         ),
     )
-    connection_name = f"userapp_{app_id}"
+    connection_name = connection_name_override or (f"userapp_{app_id}_n{int(node_id)}" if node_id else f"userapp_{app_id}")
     conn = GuacamoleCrypto.build_rdp_connection(
         name=connection_name,
         hostname=template["hostname"],
@@ -318,11 +320,26 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
         ) or {}
         is_admin = bool(user_row.get("is_admin"))
         user_dept = str(user_row.get("department") or "").strip()
-        rds_template = _resolve_userapp_rds_template()
-        if not rds_template:
-            return
+        from backend.admin_execution_node_router import execution_node_service
         from backend.user_app_router import create_runtime_package_token
         from backend.user_app_service import get_app_packages_root
+
+        ready_win_nodes: list[tuple[int | None, dict[str, Any]]] = []
+        try:
+            for node in execution_node_service.list_nodes(os_type="windows"):
+                if node.get("status") != "active" or not node.get("runner_ready"):
+                    continue
+                tpl = execution_node_service.get_rdp_template(int(node["id"]))
+                if tpl and tpl.get("hostname"):
+                    ready_win_nodes.append((int(node["id"]), tpl))
+        except Exception:
+            ready_win_nodes = []
+
+        if not ready_win_nodes:
+            fallback_tpl = _resolve_userapp_rds_template()
+            if not fallback_tpl:
+                return
+            ready_win_nodes = [(None, fallback_tpl)]
 
         portal_pkg_base = resolve_portal_package_base_url()
         packages_root = get_app_packages_root()
@@ -344,22 +361,123 @@ def _append_published_win_exe_connections(user_id: int, connections: dict[str, A
             if portal_pkg_base and pkg_sha:
                 pkg_tok = create_runtime_package_token(str(row["app_code"]), str(row["version"]), pkg_sha)
                 pkg_url = f"{portal_pkg_base}/api/user-apps/runtime-packages/{pkg_tok}/{row['app_code']}/{row['version']}"
-            try:
-                _, conn, _ = build_user_win_exe_connection(
-                    user_id=user_id,
-                    app_id=int(row["id"]),
-                    app_code=str(row["app_code"]),
-                    version=str(row["version"]),
-                    entry_file=str(row["entry_file"]),
-                    sha256=pkg_sha,
-                    package_url=pkg_url,
-                    package_format=pkg_format,
-                    safe_args=str(cfg.get("safe_args_template") or ""),
-                    rds_template=rds_template,
-                )
-                connections.update(conn)
-            except Exception as exc:
-                logger.warning("跳过无效自研 win_exe 连接: app_id=%s reason=%s", row.get("id"), exc)
+            for idx, (nid, tpl) in enumerate(ready_win_nodes):
+                try:
+                    _, conn, _ = build_user_win_exe_connection(
+                        user_id=user_id,
+                        app_id=int(row["id"]),
+                        app_code=str(row["app_code"]),
+                        version=str(row["version"]),
+                        entry_file=str(row["entry_file"]),
+                        sha256=pkg_sha,
+                        package_url=pkg_url,
+                        package_format=pkg_format,
+                        safe_args=str(cfg.get("safe_args_template") or ""),
+                        rds_template=tpl,
+                        node_id=nid,
+                    )
+                    connections.update(conn)
+                    if idx == 0 and nid is not None:
+                        _, alias_conn, _ = build_user_win_exe_connection(
+                            user_id=user_id,
+                            app_id=int(row["id"]),
+                            app_code=str(row["app_code"]),
+                            version=str(row["version"]),
+                            entry_file=str(row["entry_file"]),
+                            sha256=pkg_sha,
+                            package_url=pkg_url,
+                            package_format=pkg_format,
+                            safe_args=str(cfg.get("safe_args_template") or ""),
+                            rds_template=tpl,
+                            connection_name_override=f"userapp_{int(row['id'])}",
+                        )
+                        connections.update(alias_conn)
+                except Exception as exc:
+                    logger.warning("跳过无效自研 win_exe 连接: app_id=%s node=%s reason=%s", row.get("id"), nid, exc)
+    except Exception:
+        return
+
+
+def build_user_linux_bin_connection(
+    *,
+    user_id: int,
+    app_id: int,
+    ui_mode: str,
+    proxy_host: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """为自研 linux_bin 交互式应用（gui_vnc / tui_ssh）装配固定槽位 Guacamole 连接（遵循 P4）。"""
+    from backend.auth import JWT_SECRET
+    from backend.vnc_proxy_router import derive_linux_session_password, fixed_proxy_port
+
+    host = (proxy_host or os.environ.get("PORTAL_LINUX_PROXY_HOST", "portal-backend")).strip() or "portal-backend"
+    connection_name = f"linuxapp_{int(app_id)}"
+    password = derive_linux_session_password(str(JWT_SECRET), user_id, app_id)
+    if ui_mode == "tui_ssh":
+        port = fixed_proxy_port("ssh", user_id, app_id)
+        conn = GuacamoleCrypto.build_ssh_connection(
+            name=connection_name,
+            hostname=host,
+            port=port,
+            username="simuser",
+            password=password,
+        )
+    else:
+        port = fixed_proxy_port("vnc", user_id, app_id)
+        conn = GuacamoleCrypto.build_vnc_connection(
+            name=connection_name,
+            hostname=host,
+            port=port,
+            password=password,
+        )
+    return connection_name, conn
+
+
+def _append_published_linux_bin_connections(user_id: int, connections: dict[str, Any]) -> None:
+    """将用户可见的已上架交互式 linux_bin 应用并入同一 Guacamole token（遵循 P4）。"""
+    try:
+        rows = db.execute_query(
+            """
+            SELECT a.id, a.visibility, a.owner_user_id,
+                   u_owner.department AS owner_department,
+                   pv.form_config_json
+            FROM catalog_app a
+            JOIN catalog_app_version pv ON pv.id = a.published_version_id
+            LEFT JOIN portal_user u_owner ON u_owner.id = a.owner_user_id
+            WHERE a.runtime_kind = 'linux_bin'
+              AND a.review_status = 'published'
+              AND a.is_active = 1
+              AND pv.entry_file IS NOT NULL
+            """
+        ) or []
+        if not rows:
+            return
+        user_row = db.execute_query(
+            "SELECT is_admin, department FROM portal_user WHERE id = %(uid)s LIMIT 1",
+            {"uid": user_id},
+            fetch_one=True,
+        ) or {}
+        is_admin = bool(user_row.get("is_admin"))
+        user_dept = str(user_row.get("department") or "").strip()
+        import json
+        for row in rows:
+            vis = str(row.get("visibility") or "public")
+            owner_id = int(row.get("owner_user_id") or 0)
+            if not is_admin and owner_id != user_id:
+                if vis == "private":
+                    continue
+                if vis == "department" and (not user_dept or user_dept != str(row.get("owner_department") or "").strip()):
+                    continue
+            raw_cfg = row.get("form_config_json")
+            cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg else (raw_cfg if isinstance(raw_cfg, dict) else {})
+            ui_mode = str(cfg.get("ui_mode") or "gui_vnc")
+            if ui_mode not in {"gui_vnc", "tui_ssh"}:
+                continue
+            _, conn = build_user_linux_bin_connection(
+                user_id=user_id,
+                app_id=int(row["id"]),
+                ui_mode=ui_mode,
+            )
+            connections.update(conn)
     except Exception:
         return
 
@@ -480,6 +598,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
             errors[connection_name] = str(exc)
             logger.warning("跳过无效受限连接: app_id=%s reason=%s", app.get("id"), exc)
     _append_published_win_exe_connections(user_id, connections)
+    _append_published_linux_bin_connections(user_id, connections)
     return connections, errors
 
 

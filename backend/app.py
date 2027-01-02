@@ -121,6 +121,13 @@ async def lifespan(app: FastAPI):
     scheduler = build_background_job_scheduler(cleanup_interval_seconds)
     app.state.job_scheduler = scheduler
     scheduler.start()
+    import os
+    proxy_started = False
+    if os.environ.get("PORTAL_LINUX_PROXY_ENABLED", "0").strip().lower() in {"1", "true", "yes"}:
+        from backend.vnc_proxy_router import fixed_slot_proxy_manager
+
+        await fixed_slot_proxy_manager.start()
+        proxy_started = True
     logger.info(
         "Portal 启动完成",
         extra=log_extra(
@@ -146,6 +153,10 @@ async def lifespan(app: FastAPI):
     )
     yield
     logger.info("Portal 开始关闭", extra=log_extra("portal_shutdown_started"))
+    if proxy_started:
+        from backend.vnc_proxy_router import fixed_slot_proxy_manager
+
+        await fixed_slot_proxy_manager.stop()
     await scheduler.stop()
     router_mod = sys.modules.get("backend.router")
     guac_svc = getattr(router_mod, "guac_service", None) if router_mod is not None else None
@@ -240,6 +251,7 @@ def create_app() -> FastAPI:
     from backend.admin_router import router as admin_router
     from backend.admin_analytics_router import router as admin_analytics_router
     from backend.admin_app_policy_router import router as admin_app_policy_router
+    from backend.admin_execution_node_router import router as admin_execution_node_router
     from backend.admin_pool_router import router as admin_pool_router
     from backend.admin_sdk_router import router as admin_sdk_router
     from backend.admin_user_app_router import router as admin_user_app_router
@@ -299,6 +311,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_router)
     app.include_router(admin_analytics_router)
     app.include_router(admin_app_policy_router)
+    app.include_router(admin_execution_node_router)
     app.include_router(admin_pool_router)
     app.include_router(admin_sdk_router)
     app.include_router(admin_user_app_router)

@@ -570,6 +570,35 @@ def inspect_tar_gz_archive(
     }
 
 
+def safe_extract_tar_gz(tar_path: Path, target_dir: Path) -> None:
+    target_root = target_dir.resolve()
+    target_root.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tar_path, "r:*") as tf:
+        for member in tf.getmembers():
+            if member.issym() or member.islnk() or member.isdev():
+                raise PackageInspectionError(f"tar 包不允许包含链接或设备文件: {member.name}")
+            pure = _validate_archive_member_path(member.name)
+            if _is_ignored_archive_path(pure):
+                continue
+            dest = (target_root / Path(*pure.parts)).resolve()
+            if dest != target_root and not str(dest).startswith(str(target_root) + os.sep):
+                raise PackageInspectionError(f"tar 包解压目标越界: {member.name}")
+            if member.isdir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            if member.mode & 0o111:
+                try:
+                    os.chmod(dest, 0o755)
+                except OSError:
+                    pass
+
+
 def sanitize_svg_icon(svg_text: str) -> str:
     raw_bytes = svg_text.encode("utf-8")
     if len(raw_bytes) > MAX_SVG_BYTES:

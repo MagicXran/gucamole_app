@@ -41,6 +41,9 @@ export type UserAppRecord = {
   runtime_kind: RuntimeKind
   integration_tier: IntegrationTier
   visibility: AppVisibility
+  placement_mode?: 'auto' | 'pinned_node' | 'label_match'
+  target_node_id?: number | null
+  required_capabilities_json?: string | string[] | null
   icon: string
   summary: string
   review_status: string
@@ -83,4 +86,27 @@ export type AppVersionDiffResponse = {
   published_version: Record<string, unknown> | null
   editing_version: Record<string, unknown> | null
   changes: Array<{ field: string; before: unknown; after: unknown }>
+}
+
+export type ExecutionNodeRecord = {
+  id: number
+  node_key: string
+  display_name: string
+  os_type: 'windows' | 'linux'
+  arch: 'x64' | 'arm64'
+  host: string
+  port: number
+  protocol: 'rdp' | 'docker_local' | 'docker_remote'
+  rdp_template_app_id?: number | null
+  runner_ready: boolean
+  capabilities: string[]
+  max_concurrent_sessions: number
+  weight: number
+  status: 'active' | 'draining' | 'offline'
+  notes: string
+  last_health_status: 'healthy' | 'unreachable' | 'unknown'
+  last_health_message?: string | null
+  last_health_check_at?: string | null
+  active_userapp_sessions: number
+  commercial_active_sessions: number
 }

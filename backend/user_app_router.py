@@ -692,7 +692,7 @@ async def launch_user_app(
     request: Request,
     user: UserInfo = Depends(get_current_user),
 ):
-    """启动已上架的自研 Windows .exe 应用（通过 ||portal-userapp-runner 接入 Guacamole RemoteApp）。"""
+    """按五级调度规则启动已上架的自研 Windows (.exe) 或 Linux (.AppImage/.tar.gz/ELF) 应用。"""
     app_row = app_repo.get_app(app_id)
     if not app_row or not app_row.get("is_active", 1):
         raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在或已停用"})
@@ -710,7 +710,7 @@ async def launch_user_app(
                 raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "该应用仅同部门可见"})
 
     runtime_kind = str(app_row.get("runtime_kind") or "")
-    if runtime_kind != "win_exe":
+    if runtime_kind not in {"win_exe", "linux_bin"}:
         raise HTTPException(
             status_code=400,
             detail={"code": "unsupported_launch_runtime", "message": f"运行形态 {runtime_kind} 请通过对应宿主入口启动"},
@@ -728,28 +728,309 @@ async def launch_user_app(
     scheme = (request.headers.get("x-forwarded-proto", "http").split(",")[0].strip() or "http")
     dynamic_external_url = f"{scheme}://{host}/guacamole" if host else ""
     sdk_endpoint = f"{scheme}://{host}/api/app-sdk/v1" if host else ""
+    internal_sdk_endpoint = "http://portal-backend:8000/api/app-sdk/v1"
 
     form_cfg = ver.get("form_config_json") or {}
-    safe_args = str(form_cfg.get("safe_args_template") or "")
     pkg_dir = user_app_service._packages_root / str(ver.get("package_rel_path") or "")
     package_sha256 = str(ver.get("package_sha256") or "").strip().lower() or None
-    package_format = "zip" if (pkg_dir / ".portal_bundle.zip").is_file() else "exe"
+    integration_tier = str(app_row.get("integration_tier") or "tier1_launch")
+
+    from backend.admin_execution_node_router import execution_node_service
     from backend.router import (
         _build_all_connections_with_errors,
+        build_user_linux_bin_connection,
         build_user_win_exe_connection,
         guac_service,
         resolve_portal_package_base_url,
     )
 
+    if runtime_kind == "linux_bin":
+        ui_mode = str(form_cfg.get("ui_mode") or "gui_vnc")
+        if ui_mode not in {"gui_vnc", "tui_ssh", "headless_batch"}:
+            ui_mode = "gui_vnc"
+        try:
+            decision = execution_node_service.schedule_for_app(
+                app_row=app_row,
+                version_row=ver,
+                required_arch="x64",
+                extra_capabilities=(ui_mode,),
+            )
+        except DomainError as exc:
+            raise exc.to_http_exception() from exc
+
+        from backend.app_sdk_gateway_router import gateway_service
+        from backend.linux_container_runner import linux_container_runner
+
+        cpu_cores = int(form_cfg.get("cpu_cores") or 2)
+        memory_mb = int(form_cfg.get("memory_mb") or 2048)
+
+        if ui_mode == "headless_batch":
+            task_row = gateway_service.create_task(
+                app_id=app_id,
+                user_id=user.user_id,
+                title=f"{app_row['name']} v{ver['version']}",
+                entry_path=str(ver["entry_file"]),
+                params={"runtime_kind": "linux_bin", "ui_mode": ui_mode, "version": ver["version"], "node_key": decision.node.node_key},
+                task_kind="external_app_task",
+            )
+            task_id = str(task_row["task_id"])
+            app_token: str | None = None
+            if integration_tier == "tier2_sdk":
+                department = app_repo.get_user_department(user.user_id)
+                app_token = gateway_service.mint_app_session_token(
+                    app_id=app_id,
+                    user_id=user.user_id,
+                    username=user.username,
+                    department=department,
+                )
+
+            lease_id = execution_node_service.record_launch_lease(
+                node_id=decision.node.id,
+                app_id=app_id,
+                version=str(ver["version"]),
+                package_sha256=package_sha256,
+                user_id=user.user_id,
+                task_id=task_id,
+                container_name=f"nercar-linux-batch-{task_id.lower()}",
+                ui_mode=ui_mode,
+                status="running",
+            )
+
+            def _on_batch_done(exit_code: int, log_lines: list[str], output_dir: Path) -> None:
+                try:
+                    if log_lines:
+                        gateway_service.append_logs(
+                            task_id,
+                            app_id=app_id,
+                            user_id=user.user_id,
+                            lines=[{"level": "info", "message": ln[:1000]} for ln in log_lines[-100:]],
+                        )
+                    # 自动归档 /output 产物到个人空间 Output/<task_id>/
+                    if output_dir.is_dir():
+                        user_out_root = (gateway_service._drive_root / f"portal_u{user.user_id}" / "Output" / task_id).resolve()
+                        files = [p for p in output_dir.rglob("*") if p.is_file()]
+                        if files:
+                            user_out_root.mkdir(parents=True, exist_ok=True)
+                            import shutil
+                            for fp in files:
+                                rel = fp.relative_to(output_dir)
+                                dest = (user_out_root / rel).resolve()
+                                dest.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copy2(fp, dest)
+                                gateway_service.register_artifact(
+                                    task_id,
+                                    app_id=app_id,
+                                    user_id=user.user_id,
+                                    artifact_kind="workspace_output",
+                                    display_name=rel.as_posix(),
+                                    relative_path=f"Output/{task_id}/{rel.as_posix()}",
+                                    size_bytes=dest.stat().st_size,
+                                )
+                    detail = gateway_service.get_task_detail_for_user(task_id, user_id=user.user_id, is_admin=True)
+                    if str(detail.get("status") or "") not in {"succeeded", "failed", "cancelled"}:
+                        if exit_code == 0:
+                            gateway_service.complete_task(
+                                task_id,
+                                app_id=app_id,
+                                user_id=user.user_id,
+                                result_summary={"exit_code": 0, "node_key": decision.node.node_key},
+                            )
+                        else:
+                            gateway_service.fail_task(
+                                task_id,
+                                app_id=app_id,
+                                user_id=user.user_id,
+                                error_message=f"Linux 容器退出码 {exit_code}",
+                            )
+                finally:
+                    execution_node_service.release_lease(lease_id, status="released" if exit_code == 0 else "failed")
+
+            try:
+                run_info = linux_container_runner.launch_batch(
+                    user_id=user.user_id,
+                    app_id=app_id,
+                    task_id=task_id,
+                    package_rel_path=str(ver.get("package_rel_path") or ""),
+                    entry_file=str(ver["entry_file"]),
+                    cpu_cores=cpu_cores,
+                    memory_mb=memory_mb,
+                    integration_tier=integration_tier,
+                    sdk_endpoint=internal_sdk_endpoint if integration_tier == "tier2_sdk" else None,
+                    app_token=app_token,
+                    on_finished=_on_batch_done,
+                )
+            except DomainError as exc:
+                execution_node_service.release_lease(lease_id, status="failed")
+                gateway_service.fail_task(task_id, app_id=app_id, user_id=user.user_id, error_message=exc.message)
+                raise exc.to_http_exception() from exc
+
+            log_action(
+                user.user_id,
+                user.username,
+                "user_app_launch_linux_batch",
+                "catalog_app",
+                app_id,
+                str(app_row["name"]),
+                detail={"version": ver["version"], "task_id": task_id, "node_key": decision.node.node_key, "quota": run_info["quota"]},
+                ip_address=get_client_ip(request),
+            )
+            return {
+                "status": "started",
+                "redirect_url": "",
+                "connection_name": "",
+                "app_id": app_id,
+                "app_name": str(app_row["name"]),
+                "version": str(ver["version"]),
+                "runtime_kind": runtime_kind,
+                "ui_mode": ui_mode,
+                "integration_tier": integration_tier,
+                "node_id": decision.node.id,
+                "node_key": decision.node.node_key,
+                "node_name": decision.node.display_name,
+                "schedule_reason": decision.reason,
+                "task_id": task_id,
+                "quota": run_info["quota"],
+            }
+
+        # Interactive Linux: gui_vnc / tui_ssh
+        task_id_ui: str | None = None
+        app_token_ui: str | None = None
+        if integration_tier == "tier2_sdk":
+            task_row = gateway_service.create_task(
+                app_id=app_id,
+                user_id=user.user_id,
+                title=f"{app_row['name']} v{ver['version']}",
+                entry_path=str(ver["entry_file"]),
+                params={"runtime_kind": "linux_bin", "ui_mode": ui_mode, "version": ver["version"], "node_key": decision.node.node_key},
+                task_kind="external_app_task",
+            )
+            task_id_ui = str(task_row["task_id"])
+            department = app_repo.get_user_department(user.user_id)
+            app_token_ui = gateway_service.mint_app_session_token(
+                app_id=app_id,
+                user_id=user.user_id,
+                username=user.username,
+                department=department,
+            )
+
+        lease_id = execution_node_service.record_launch_lease(
+            node_id=decision.node.id,
+            app_id=app_id,
+            version=str(ver["version"]),
+            package_sha256=package_sha256,
+            user_id=user.user_id,
+            task_id=task_id_ui,
+            container_name=f"nercar-linux-u{user.user_id}-a{app_id}",
+            ui_mode=ui_mode,
+            status="running",
+        )
+        try:
+            run_info = linux_container_runner.launch_interactive(
+                user_id=user.user_id,
+                app_id=app_id,
+                ui_mode=ui_mode,
+                package_rel_path=str(ver.get("package_rel_path") or ""),
+                entry_file=str(ver["entry_file"]),
+                cpu_cores=cpu_cores,
+                memory_mb=memory_mb,
+                jwt_secret=str(JWT_SECRET),
+                task_id=task_id_ui,
+                sdk_endpoint=internal_sdk_endpoint if task_id_ui else None,
+                app_token=app_token_ui,
+                on_exited=lambda code: execution_node_service.release_lease(lease_id, status="released" if code == 0 else "failed"),
+            )
+        except DomainError as exc:
+            execution_node_service.release_lease(lease_id, status="failed")
+            raise exc.to_http_exception() from exc
+
+        connections, _ = _build_all_connections_with_errors(user.user_id)
+        connection_name, linux_conn = build_user_linux_bin_connection(
+            user_id=user.user_id,
+            app_id=app_id,
+            ui_mode=ui_mode,
+        )
+        connections.update(linux_conn)
+        guac_username = f"portal_u{user.user_id}"
+        try:
+            redirect_url = await guac_service.launch_connection(
+                username=guac_username,
+                connections=connections,
+                target_connection_name=connection_name,
+                external_url=dynamic_external_url,
+            )
+        except Exception as exc:
+            linux_container_runner.stop_and_remove_container(run_info["container_name"])
+            execution_node_service.release_lease(lease_id, status="failed")
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "guacamole_launch_failed", "message": f"Guacamole 通道启动失败: {exc}"},
+            ) from exc
+
+        log_action(
+            user.user_id,
+            user.username,
+            "user_app_launch_linux_ui",
+            "catalog_app",
+            app_id,
+            str(app_row["name"]),
+            detail={"version": ver["version"], "ui_mode": ui_mode, "node_key": decision.node.node_key, "quota": run_info["quota"]},
+            ip_address=get_client_ip(request),
+        )
+        return {
+            "status": "started",
+            "redirect_url": redirect_url,
+            "connection_name": connection_name,
+            "app_id": app_id,
+            "app_name": str(app_row["name"]),
+            "version": str(ver["version"]),
+            "runtime_kind": runtime_kind,
+            "ui_mode": ui_mode,
+            "integration_tier": integration_tier,
+            "node_id": decision.node.id,
+            "node_key": decision.node.node_key,
+            "node_name": decision.node.display_name,
+            "schedule_reason": decision.reason,
+            "task_id": task_id_ui,
+            "quota": run_info["quota"],
+        }
+
+    # --- win_exe 多机五级选机与 P4 按节点连接路由 ---
+    safe_args = str(form_cfg.get("safe_args_template") or "")
+    package_format = "zip" if (pkg_dir / ".portal_bundle.zip").is_file() else "exe"
     portal_pkg_base = resolve_portal_package_base_url(request_scheme=scheme, request_host=host)
     package_url: str | None = None
     if portal_pkg_base and package_sha256:
         pkg_token = create_runtime_package_token(str(app_row["app_code"]), str(ver["version"]), package_sha256)
         package_url = f"{portal_pkg_base}/api/user-apps/runtime-packages/{pkg_token}/{app_row['app_code']}/{ver['version']}"
 
+    selected_node = None
+    schedule_reason = "默认 Windows RDS 节点"
+    rds_template = None
+    try:
+        all_win_nodes = execution_node_service.list_nodes(os_type="windows")
+    except Exception:
+        all_win_nodes = []
+
+    if all_win_nodes:
+        try:
+            decision = execution_node_service.schedule_for_app(
+                app_row=app_row,
+                version_row=ver,
+                required_arch="x64",
+            )
+        except DomainError as exc:
+            raise exc.to_http_exception() from exc
+        selected_node = decision.node
+        schedule_reason = decision.reason
+        rds_template = execution_node_service.get_rdp_template(selected_node.id)
+        if not rds_template:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "rds_template_missing", "message": f"执行节点 {selected_node.node_key} 缺少 RDP 认证模板"},
+            )
+
     task_id: str | None = None
-    app_token: str | None = None
-    integration_tier = str(app_row.get("integration_tier") or "tier1_launch")
+    app_token = None
     if integration_tier == "tier2_sdk":
         from backend.app_sdk_gateway_router import gateway_service
 
@@ -758,7 +1039,11 @@ async def launch_user_app(
             user_id=user.user_id,
             title=f"{app_row['name']} v{ver['version']}",
             entry_path=str(ver["entry_file"]),
-            params={"runtime_kind": "win_exe", "version": ver["version"]},
+            params={
+                "runtime_kind": "win_exe",
+                "version": ver["version"],
+                "node_key": selected_node.node_key if selected_node else None,
+            },
             task_kind="external_app_task",
         )
         task_id = str(task_row["task_id"])
@@ -785,6 +1070,8 @@ async def launch_user_app(
             task_id=task_id,
             sdk_endpoint=sdk_endpoint if task_id else None,
             app_token=app_token,
+            rds_template=rds_template,
+            node_id=selected_node.id if selected_node else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail={"code": "rds_not_configured", "message": str(exc)}) from exc
@@ -807,6 +1094,21 @@ async def launch_user_app(
             detail={"code": "guacamole_launch_failed", "message": f"Guacamole 通道启动失败: {exc}"},
         ) from exc
 
+    if selected_node is not None:
+        try:
+            execution_node_service.record_launch_lease(
+                node_id=selected_node.id,
+                app_id=app_id,
+                version=str(ver["version"]),
+                package_sha256=package_sha256,
+                user_id=user.user_id,
+                task_id=task_id,
+                ui_mode="remoteapp",
+                status="running" if task_id else "released",
+            )
+        except Exception:
+            pass
+
     log_action(
         user.user_id,
         user.username,
@@ -814,7 +1116,14 @@ async def launch_user_app(
         "catalog_app",
         app_id,
         str(app_row["name"]),
-        detail={"version": ver["version"], "integration_tier": integration_tier, "task_id": task_id, "rds_host": rds_host},
+        detail={
+            "version": ver["version"],
+            "integration_tier": integration_tier,
+            "task_id": task_id,
+            "rds_host": rds_host,
+            "node_key": selected_node.node_key if selected_node else None,
+            "schedule_reason": schedule_reason,
+        },
         ip_address=get_client_ip(request),
     )
     return {
@@ -828,6 +1137,10 @@ async def launch_user_app(
         "integration_tier": integration_tier,
         "runner_alias": "||portal-userapp-runner",
         "rds_host": rds_host,
+        "node_id": selected_node.id if selected_node else None,
+        "node_key": selected_node.node_key if selected_node else None,
+        "node_name": selected_node.display_name if selected_node else None,
+        "schedule_reason": schedule_reason,
         "task_id": task_id,
         "sdk_endpoint": sdk_endpoint if task_id else None,
     }

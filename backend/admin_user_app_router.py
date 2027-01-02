@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.audit import log_action
@@ -26,6 +26,12 @@ class AdminRejectRequest(BaseModel):
 class AdminForceUnpublishRequest(BaseModel):
     reason: str = Field(default="管理员强制下架", max_length=500)
     terminate_active_tasks: bool = False
+
+
+class AdminPlacementUpdateRequest(BaseModel):
+    placement_mode: Literal["auto", "pinned_node", "label_match"] = "auto"
+    target_node_id: Optional[int] = None
+    required_capabilities: list[str] = Field(default_factory=list)
 
 
 router = APIRouter(prefix="/api/admin/user-apps", tags=["admin-user-apps"])
@@ -138,6 +144,59 @@ def force_unpublish_user_app(
         ip_address=get_client_ip(request),
     )
     return result
+
+
+@router.put("/{app_id}/placement")
+def update_user_app_placement(
+    app_id: int,
+    req: AdminPlacementUpdateRequest,
+    request: Request,
+    admin: UserInfo = Depends(require_admin),
+):
+    import json
+
+    app_row = app_repo.get_app(app_id)
+    if not app_row:
+        raise HTTPException(status_code=404, detail={"code": "app_not_found", "message": "应用不存在"})
+    if req.placement_mode == "pinned_node":
+        if not req.target_node_id:
+            raise HTTPException(status_code=400, detail={"code": "target_node_required", "message": "钉选模式必须指定目标执行节点"})
+        from backend.admin_execution_node_router import execution_node_service
+
+        try:
+            node = execution_node_service.get_node(int(req.target_node_id))
+        except DomainError as exc:
+            raise exc.to_http_exception() from exc
+        runtime_kind = str(app_row.get("runtime_kind") or "")
+        expected_os = "windows" if runtime_kind == "win_exe" else ("linux" if runtime_kind == "linux_bin" else "")
+        if expected_os and node.get("os_type") != expected_os:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "os_mismatch", "message": f"{runtime_kind} 应用只能钉选 {expected_os} 执行节点"},
+            )
+    clean_caps = sorted({str(c).strip().lower() for c in req.required_capabilities if str(c).strip()})
+    updated = app_repo.update_app(
+        app_id,
+        {
+            "placement_mode": req.placement_mode,
+            "target_node_id": int(req.target_node_id) if (req.placement_mode == "pinned_node" and req.target_node_id) else None,
+            "required_capabilities_json": json.dumps(clean_caps, ensure_ascii=False),
+        },
+    )
+    from backend.router import guac_service
+
+    guac_service.invalidate_all_sessions()
+    log_action(
+        admin.user_id,
+        admin.username,
+        "admin_update_app_placement",
+        "catalog_app",
+        app_id,
+        str(app_row["name"]),
+        detail={"placement_mode": req.placement_mode, "target_node_id": req.target_node_id, "required_capabilities": clean_caps},
+        ip_address=get_client_ip(request),
+    )
+    return {"app": updated}
 
 
 @router.post("/purge-superseded")

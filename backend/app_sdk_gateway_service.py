@@ -474,6 +474,12 @@ class AppSdkGatewayService:
             """,
             {"summary": json.dumps(result_summary or {}, ensure_ascii=False), "tid": task_id},
         )
+        try:
+            from backend.admin_execution_node_router import execution_node_service
+
+            execution_node_service.release_lease_by_task(task_id, status="released")
+        except Exception:
+            pass
         return {"task_id": task_id, "status": "succeeded", "progress_percent": 100}
 
     def fail_task(
@@ -501,6 +507,12 @@ class AppSdkGatewayService:
                 "tid": task_id,
             },
         )
+        try:
+            from backend.admin_execution_node_router import execution_node_service
+
+            execution_node_service.release_lease_by_task(task_id, status="failed")
+        except Exception:
+            pass
         return {"task_id": task_id, "status": "failed"}
 
     def request_cancel_by_user(self, task_id: str, *, user_id: int, is_admin: bool = False) -> dict[str, Any]:
@@ -516,6 +528,24 @@ class AppSdkGatewayService:
             """,
             {"tid": task_id},
         )
+
+        # 若存在关联的 Linux 容器执行租约，立即终止并回收容器与租约
+        container_killed = False
+        try:
+            from backend.admin_execution_node_router import execution_node_service
+            from backend.linux_container_runner import linux_container_runner
+
+            lease = execution_node_service.get_running_lease_by_task(task_id)
+            if lease and lease.get("container_name"):
+                linux_container_runner.stop_and_remove_container(str(lease["container_name"]))
+                execution_node_service.release_lease(int(lease["id"]), status="released")
+                self._db.execute_update(
+                    "UPDATE platform_task SET status = 'cancelled', stage_label = '已取消', ended_at = NOW() WHERE task_id = %(tid)s",
+                    {"tid": task_id},
+                )
+                container_killed = True
+        except Exception:
+            container_killed = False
 
         # 若第三方配置了 cancel_webhook_url，带 HMAC 推送取消通知
         webhook_sent = False
@@ -548,7 +578,7 @@ class AppSdkGatewayService:
                 except Exception:
                     webhook_sent = False
 
-        return {"task_id": task_id, "cancel_requested": True, "webhook_sent": webhook_sent}
+        return {"task_id": task_id, "cancel_requested": True, "webhook_sent": webhook_sent, "container_killed": container_killed}
 
     def list_user_app_tasks(self, *, user_id: int, app_id: int | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"uid": user_id}

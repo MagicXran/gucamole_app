@@ -22,6 +22,7 @@ from backend.package_inspector import (
     inspect_zip_archive,
     normalize_app_name,
     parse_elf64_needed_libraries,
+    safe_extract_tar_gz,
     safe_extract_zip,
     sanitize_svg_icon,
     slugify_app_code,
@@ -409,6 +410,21 @@ class UserAppService:
                 os.replace(staged_file, bundle_dest)
             except OSError:
                 shutil.move(str(staged_file), str(bundle_dest))
+        elif runtime_kind == "linux_bin" and (
+            staged_file.name.lower().endswith(".tar.gz") or staged_file.suffix.lower() == ".tgz"
+        ):
+            safe_extract_tar_gz(staged_file, target_dir)
+            if entry_file:
+                entry_path = (target_dir / Path(entry_file.replace("\\", "/").lstrip("/"))).resolve()
+                if entry_path.is_file() and str(entry_path).startswith(str(target_dir) + os.sep):
+                    try:
+                        os.chmod(entry_path, 0o755)
+                    except OSError:
+                        pass
+            try:
+                staged_file.unlink(missing_ok=True)
+            except OSError:
+                pass
         else:
             dest_name = Path(entry_file).name if entry_file else staged_file.name
             dest_file = target_dir / dest_name

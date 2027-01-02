@@ -12,7 +12,7 @@
       </div>
       <div class="app-host__right">
         <button
-          v-if="launchCtx?.integration_tier === 'tier2_sdk'"
+          v-if="launchCtx?.integration_tier === 'tier2_sdk' || launchCtx?.runtime_kind === 'linux_bin'"
           type="button"
           class="ui-btn ui-btn--primary"
           data-testid="toggle-task-drawer"
@@ -35,13 +35,22 @@
     <div v-if="errorMessage" class="app-host__error" role="alert">{{ errorMessage }}</div>
     <div v-else class="app-host__stage" :class="{ 'app-host__stage--with-drawer': drawerOpen }">
       <div
-        v-if="launchCtx?.runtime_kind === 'win_exe'"
+        v-if="launchCtx?.runtime_kind === 'win_exe' || launchCtx?.runtime_kind === 'linux_bin'"
         class="app-host__external"
         data-testid="win-exe-monitor-card"
       >
-        <h2>{{ launchCtx.app_name }}（Windows 远程执行宿主）</h2>
-        <p>本应用经 Guacamole RemoteApp（<code>||portal-userapp-runner</code>）在独立窗口运行，右侧实时同步任务进度、日志、产物与取消信号。</p>
-        <button type="button" class="ui-btn ui-btn--primary" @click="relaunchWinExe">启动 / 重新打开远程窗口</button>
+        <h2>
+          {{ launchCtx.app_name }}（{{ launchCtx.runtime_kind === 'linux_bin' ? 'Linux 受限容器宿主' : 'Windows 远程执行宿主' }}）
+        </h2>
+        <p v-if="launchCtx.runtime_kind === 'linux_bin'">
+          本应用在门户受限 Linux 容器中运行（硬限 CPU/内存/PID 配额），右侧实时同步运行日志、归档产物与取消信号。
+        </p>
+        <p v-else>
+          本应用经 Guacamole RemoteApp（<code>||portal-userapp-runner</code>）在独立窗口运行，右侧实时同步任务进度、日志、产物与取消信号。
+        </p>
+        <button type="button" class="ui-btn ui-btn--primary" @click="relaunchWinExe">
+          {{ launchCtx.runtime_kind === 'linux_bin' ? '重新运行 / 打开 Linux 窗口' : '启动 / 重新打开远程窗口' }}
+        </button>
       </div>
       <div
         v-else-if="launchCtx?.open_mode === 'new_tab' && launchCtx?.launch_url"
@@ -170,7 +179,9 @@ let taskPollTimer: ReturnType<typeof setInterval> | null = null
 
 async function relaunchWinExe() {
   const res = await launchUserApp(appId)
-  window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+  if (res.data.redirect_url) {
+    window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+  }
   await loadTasks()
 }
 
@@ -260,7 +271,7 @@ onMounted(async () => {
   try {
     const res = await http.post<LaunchContext>('/api/app-sdk/v1/auth/issue-launch-code', { app_id: appId })
     launchCtx.value = res.data
-    if (res.data.integration_tier === 'tier2_sdk') {
+    if (res.data.integration_tier === 'tier2_sdk' || res.data.runtime_kind === 'linux_bin') {
       drawerOpen.value = true
       await loadTasks()
       taskPollTimer = setInterval(() => {

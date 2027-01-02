@@ -19,6 +19,8 @@ REQUIRED_TABLES = [
     "vscode_control_profile",
     "catalog_app",
     "catalog_app_version",
+    "app_execution_node",
+    "app_execution_lease",
     "app_sdk_credential",
     "app_launch_code",
     "app_binding",
@@ -61,8 +63,17 @@ REQUIRED_COLUMNS = {
     "catalog_app": {
         "app_key", "app_code", "name", "normalized_name", "app_kind",
         "business_category", "runtime_kind", "integration_tier", "visibility",
+        "placement_mode", "target_node_id", "required_capabilities_json",
         "summary", "review_status", "published_version_id", "editing_version_id",
         "unpublished_by", "unpublished_reason", "is_active",
+    },
+    "app_execution_node": {
+        "node_key", "display_name", "os_type", "arch", "host", "port",
+        "protocol", "runner_ready", "capabilities_json",
+        "max_concurrent_sessions", "weight", "status", "last_health_status",
+    },
+    "app_execution_lease": {
+        "node_id", "app_id", "version", "user_id", "status",
     },
     "catalog_app_version": {
         "app_id", "version", "review_status", "package_rel_path",

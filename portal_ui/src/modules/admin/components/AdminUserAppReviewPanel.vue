@@ -33,13 +33,14 @@
           <th>作者 / 部门</th>
           <th>分类 / 形态</th>
           <th>版本</th>
+          <th>调度策略</th>
           <th>状态</th>
           <th>操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-if="items.length === 0">
-          <td colspan="6">当前筛选下暂无应用记录</td>
+          <td colspan="7">当前筛选下暂无应用记录</td>
         </tr>
         <tr v-for="item in items" :key="item.id">
           <td>
@@ -50,6 +51,25 @@
           <td>{{ item.business_category }} · {{ item.runtime_kind }}</td>
           <td class="ui-tabular">
             线上 {{ item.published_version || '-' }} / 待审 {{ item.editing_version || '-' }}
+          </td>
+          <td>
+            <select
+              v-if="item.runtime_kind === 'win_exe' || item.runtime_kind === 'linux_bin'"
+              class="placement-select"
+              :value="item.placement_mode === 'pinned_node' && item.target_node_id ? String(item.target_node_id) : 'auto'"
+              :data-testid="`admin-placement-${item.id}`"
+              @change="handlePlacementChange(item, ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="auto">自动五级调度</option>
+              <option
+                v-for="node in matchingNodesFor(item.runtime_kind)"
+                :key="node.id"
+                :value="String(node.id)"
+              >
+                钉选：{{ node.node_key }} ({{ node.host }})
+              </option>
+            </select>
+            <span v-else class="mono">浏览器 / 外部</span>
           </td>
           <td>
             <UiStatusBadge
@@ -101,20 +121,47 @@ import {
   approveAdminUserApp,
   forceUnpublishAdminUserApp,
   listAdminUserApps,
+  listExecutionNodes,
   rejectAdminUserApp,
+  updateAdminUserAppPlacement,
 } from '@/modules/apps/services/api/userApps'
-import type { UserAppRecord } from '@/modules/apps/types'
+import type { ExecutionNodeRecord, UserAppRecord } from '@/modules/apps/types'
 
 const statusFilter = ref('pending_review')
 const items = ref<UserAppRecord[]>([])
+const executionNodes = ref<ExecutionNodeRecord[]>([])
 const errorMessage = ref('')
 const issuedCreds = ref<{ appName: string; client_id: string; client_secret: string } | null>(null)
+
+function matchingNodesFor(runtimeKind: string) {
+  const os = runtimeKind === 'win_exe' ? 'windows' : 'linux'
+  return executionNodes.value.filter((n) => n.os_type === os)
+}
+
+async function handlePlacementChange(item: UserAppRecord, value: string) {
+  try {
+    if (value === 'auto') {
+      await updateAdminUserAppPlacement(item.id, { placement_mode: 'auto', target_node_id: null })
+      pushToast({ title: `${item.name} 已切回自动五级选机`, tone: 'success' })
+    } else {
+      await updateAdminUserAppPlacement(item.id, { placement_mode: 'pinned_node', target_node_id: Number(value) })
+      pushToast({ title: `${item.name} 已钉选到指定执行节点`, tone: 'success' })
+    }
+    await loadApps()
+  } catch (error) {
+    pushToast({ title: '更新调度策略失败', detail: error instanceof Error ? error.message : '请重试', tone: 'danger' })
+  }
+}
 
 async function loadApps() {
   errorMessage.value = ''
   try {
-    const res = await listAdminUserApps(statusFilter.value || undefined)
-    items.value = res.data.items || []
+    const [appsRes, nodesRes] = await Promise.all([
+      listAdminUserApps(statusFilter.value || undefined),
+      listExecutionNodes().catch(() => ({ data: { items: [] as ExecutionNodeRecord[] } })),
+    ])
+    items.value = appsRes.data.items || []
+    executionNodes.value = nodesRes.data.items || []
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '加载审核队列失败'
   }

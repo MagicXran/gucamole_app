@@ -3,6 +3,7 @@ import http from '@/services/http'
 import type {
   AppVersionDiffResponse,
   BusinessCategory,
+  ExecutionNodeRecord,
   RuntimeKind,
   UploadInspectResult,
   UserAppDraftPayload,
@@ -400,12 +401,74 @@ export function launchUserApp(appId: number) {
     app_name: string
     version: string
     runtime_kind: string
+    ui_mode?: string
     integration_tier: string
-    runner_alias: string
-    rds_host: string
+    runner_alias?: string
+    rds_host?: string
+    node_id?: number | null
+    node_key?: string | null
+    node_name?: string | null
+    schedule_reason?: string | null
     task_id?: string | null
     sdk_endpoint?: string | null
+    quota?: { cpu_cores: number; memory_mb: number; pids_limit: number }
   }>(`/api/user-apps/${appId}/launch`)
+}
+
+export function listExecutionNodes(osType?: string) {
+  return http.get<{ items: ExecutionNodeRecord[] }>('/api/admin/execution-nodes', {
+    params: osType ? { os_type: osType } : undefined,
+  })
+}
+
+export function createExecutionNode(payload: {
+  node_key: string
+  display_name: string
+  os_type: 'windows' | 'linux'
+  arch: 'x64' | 'arm64'
+  host: string
+  port: number
+  protocol: 'rdp' | 'docker_local' | 'docker_remote'
+  runner_ready: boolean
+  capabilities: string[]
+  max_concurrent_sessions: number
+  weight: number
+  status: 'active' | 'draining' | 'offline'
+  notes: string
+}) {
+  return http.post<{ node: ExecutionNodeRecord }>('/api/admin/execution-nodes', payload)
+}
+
+export function updateExecutionNode(
+  nodeId: number,
+  payload: Partial<{
+    display_name: string
+    host: string
+    port: number
+    runner_ready: boolean
+    capabilities: string[]
+    max_concurrent_sessions: number
+    weight: number
+    status: 'active' | 'draining' | 'offline'
+    notes: string
+  }>,
+) {
+  return http.put<{ node: ExecutionNodeRecord }>(`/api/admin/execution-nodes/${nodeId}`, payload)
+}
+
+export function probeExecutionNode(nodeId: number) {
+  return http.post<{ node: ExecutionNodeRecord }>(`/api/admin/execution-nodes/${nodeId}/probe`)
+}
+
+export function updateAdminUserAppPlacement(
+  appId: number,
+  payload: {
+    placement_mode: 'auto' | 'pinned_node' | 'label_match'
+    target_node_id?: number | null
+    required_capabilities?: string[]
+  },
+) {
+  return http.put<{ app: UserAppRecord }>(`/api/admin/user-apps/${appId}/placement`, payload)
 }
 
 export function getUserAppCredentials(appId: number) {

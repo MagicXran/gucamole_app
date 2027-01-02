@@ -304,6 +304,9 @@ CREATE TABLE IF NOT EXISTS catalog_app (
     runtime_kind         VARCHAR(40)  NOT NULL DEFAULT 'static_h5' COMMENT 'static_h5/external_web/win_exe/linux_bin/remote_instance',
     integration_tier     VARCHAR(20)  NOT NULL DEFAULT 'tier1_launch' COMMENT 'tier1_launch/tier2_sdk',
     visibility           VARCHAR(20)  NOT NULL DEFAULT 'public' COMMENT 'private/department/public',
+    placement_mode       VARCHAR(20)  NOT NULL DEFAULT 'auto' COMMENT 'auto/pinned_node/label_match',
+    target_node_id       BIGINT       DEFAULT NULL COMMENT '钉选目标执行节点 ID',
+    required_capabilities_json JSON   DEFAULT NULL COMMENT '运行所需节点能力标签',
     icon                 TEXT         DEFAULT NULL COMMENT 'Lucide 图标名或净化 SVG',
     summary              VARCHAR(500) NOT NULL DEFAULT '' COMMENT '卡片简介',
     description          TEXT         DEFAULT NULL,
@@ -699,6 +702,51 @@ CREATE TABLE IF NOT EXISTS portal_runtime_setting (
     setting_value TEXT         NOT NULL,
     updated_by    VARCHAR(100) DEFAULT NULL,
     updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_execution_node (
+    id                      BIGINT PRIMARY KEY AUTO_INCREMENT,
+    node_key                VARCHAR(64)  NOT NULL COMMENT '稳定短标识，如 win-rds-01 / linux-portal-local',
+    display_name            VARCHAR(128) NOT NULL COMMENT '节点展示名',
+    os_type                 VARCHAR(16)  NOT NULL COMMENT 'windows / linux',
+    arch                    VARCHAR(16)  NOT NULL DEFAULT 'x64' COMMENT 'x64 / arm64',
+    host                    VARCHAR(255) NOT NULL COMMENT '目标主机地址',
+    port                    INT          NOT NULL DEFAULT 3389 COMMENT 'RDP 或服务端口',
+    protocol                VARCHAR(20)  NOT NULL DEFAULT 'rdp' COMMENT 'rdp / docker_local / docker_remote',
+    rdp_template_app_id     BIGINT       DEFAULT NULL COMMENT '复用 remote_app 凭据与安全模板的 ID',
+    runner_ready            TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已安装并验收执行宿主',
+    capabilities_json       JSON         DEFAULT NULL COMMENT '能力标签列表',
+    max_concurrent_sessions INT          NOT NULL DEFAULT 8 COMMENT '节点并发会话硬上限',
+    weight                  INT          NOT NULL DEFAULT 100 COMMENT '调度权重（越高越优先）',
+    status                  VARCHAR(20)  NOT NULL DEFAULT 'active' COMMENT 'active / draining / offline',
+    notes                   VARCHAR(500) NOT NULL DEFAULT '' COMMENT '运维备注与资源护栏说明',
+    last_health_status      VARCHAR(20)  NOT NULL DEFAULT 'unknown' COMMENT 'healthy / unreachable / unknown',
+    last_health_message     VARCHAR(300) DEFAULT NULL,
+    last_health_check_at    DATETIME     DEFAULT NULL,
+    created_at              DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at              DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_exec_node_key (node_key),
+    INDEX idx_exec_node_os_status (os_type, status, runner_ready)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_execution_lease (
+    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
+    node_id         BIGINT       NOT NULL,
+    app_id          BIGINT       NOT NULL,
+    version         VARCHAR(64)  NOT NULL DEFAULT '',
+    package_sha256  VARCHAR(64)  DEFAULT NULL,
+    user_id         BIGINT       NOT NULL,
+    task_id         VARCHAR(64)  DEFAULT NULL,
+    container_name  VARCHAR(128) DEFAULT NULL,
+    ui_mode         VARCHAR(32)  NOT NULL DEFAULT 'remoteapp',
+    status          VARCHAR(20)  NOT NULL DEFAULT 'running' COMMENT 'running / released / failed',
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ended_at        DATETIME     DEFAULT NULL,
+    INDEX idx_lease_node_status (node_id, status),
+    INDEX idx_lease_app_status (app_id, status),
+    INDEX idx_lease_warm_cache (node_id, app_id, package_sha256),
+    INDEX idx_lease_task (task_id),
+    FOREIGN KEY (node_id) REFERENCES app_execution_node(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO portal_runtime_setting (setting_key, setting_value, updated_by)

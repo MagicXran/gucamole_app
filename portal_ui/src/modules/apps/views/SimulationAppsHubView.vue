@@ -290,30 +290,41 @@ async function openApp(item: UserAppRecord) {
     void router.push(`/apps/${item.id}/run`)
     return
   }
-  if (item.runtime_kind === 'win_exe') {
+  if (item.runtime_kind === 'win_exe' || item.runtime_kind === 'linux_bin') {
     const popup = window.open('', '_blank')
     try {
       const res = await launchUserApp(item.id)
-      if (popup) {
-        popup.location.href = res.data.redirect_url
-      } else {
-        window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+      if (res.data.redirect_url) {
+        if (popup) {
+          popup.location.href = res.data.redirect_url
+        } else {
+          window.open(res.data.redirect_url, '_blank', 'noopener,noreferrer')
+        }
+      } else if (popup) {
+        popup.close()
       }
+      const nodeTip = res.data.schedule_reason || res.data.node_name || res.data.rds_host || ''
       pushToast({
         title: `已发起 ${item.name} 远程启动`,
         detail: res.data.task_id
-          ? `任务 ${res.data.task_id} 已建立，可在任务监控页实时查看进度与日志。`
-          : `通道 ${res.data.runner_alias} (${res.data.rds_host}) 已建立。`,
+          ? `任务 ${res.data.task_id} 已调度（${nodeTip}），可在任务监控页实时查看日志与产物。`
+          : `已调度运行：${nodeTip}`,
         tone: 'success',
       })
-      if (item.integration_tier === 'tier2_sdk') {
+      if (item.integration_tier === 'tier2_sdk' || res.data.ui_mode === 'headless_batch') {
         void router.push(`/apps/${item.id}/run`)
       }
     } catch (error) {
       if (popup) popup.close()
+      const detail =
+        (error as { response?: { data?: { detail?: { message?: string } | string } } })?.response?.data?.detail
+      const msg =
+        typeof detail === 'string'
+          ? detail
+          : detail?.message || (error instanceof Error ? error.message : '请确认对应执行节点已就绪')
       pushToast({
         title: `启动 ${item.name} 失败`,
-        detail: error instanceof Error ? error.message : '请确认 Windows 远程节点与执行宿主已就绪',
+        detail: msg,
         tone: 'danger',
       })
     }

@@ -21,30 +21,22 @@ from backend.domain_events import (
     UserSecurityMutatedEvent,
     domain_event_bus,
 )
-from backend.launch_strategies import launch_policy_registry
+from backend.launch_strategies import LaunchPolicyError, launch_policy_registry
 from backend.router import guac_service
 from backend.request_utils import get_client_ip
 from backend.resource_pool_service import ResourcePoolService
 from backend.script_profiles import get_script_profile, list_script_profiles, resolve_script_runtime_settings
-from backend.vscode_policy_service import (
-    VscodePolicyError,
-    VscodePolicyService,
-    catalog_payload,
-)
 from backend.models import (
     UserInfo,
     AppCreateRequest, AppUpdateRequest, AppAdminResponse,
     UserCreateRequest, UserUpdateRequest, UserAdminResponse, UserAdminListResponse,
     AclUpdateRequest, AppAclUpdateRequest, AuditLogResponse, PaginatedResponse,
-    VscodeControlProfileCreateRequest, VscodeControlProfileUpdateRequest,
-    VscodeControlCatalogResponse, VscodeControlProfileResponse, VscodeControlProfileListResponse,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 pool_service = ResourcePoolService(db=db)
-vscode_policy_service = VscodePolicyService(db=db)
 _admin_event_bus = DomainEventBus()
 
 
@@ -158,14 +150,12 @@ def _ensure_pool_exists(pool_id: int | None, conn=None):
 
 
 def _validate_app_security_config(app: dict, conn=None):
+    _ = conn
     mode = str(app.get("security_mode") or "restricted_remoteapp").strip()
     try:
         strategy = launch_policy_registry.get(mode)
-        strategy.validate_config(
-            app,
-            vscode_profile_validator=lambda pid: vscode_policy_service.get_bindable_profile(pid, conn=conn),
-        )
-    except VscodePolicyError as exc:
+        strategy.validate_config(app)
+    except LaunchPolicyError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
@@ -461,9 +451,7 @@ def _get_app_admin_row(app_id: int, conn=None):
             sp.executor_key AS script_executor_key,
             sp.scratch_root AS script_scratch_root,
             sb.worker_group_id AS script_worker_group_id,
-            sb.runtime_config_json AS script_runtime_config_json,
-            vcp.profile_key AS vscode_control_profile_key,
-            vcp.display_name AS vscode_control_profile_name
+            sb.runtime_config_json AS script_runtime_config_json
         FROM remote_app a
         LEFT JOIN remote_app_health h
           ON h.remote_app_id = a.id
@@ -472,8 +460,6 @@ def _get_app_admin_row(app_id: int, conn=None):
         LEFT JOIN app_binding sb
           ON sb.remote_app_id = a.id
          AND sb.binding_kind = 'worker_script'
-        LEFT JOIN vscode_control_profile vcp
-          ON vcp.id = a.vscode_control_profile_id
         WHERE a.id = %(id)s
         LIMIT 1
         """,
@@ -497,120 +483,6 @@ def _get_app_admin_row(app_id: int, conn=None):
 
 
 # ============================================
-# VSCode 控制策略
-# ============================================
-
-
-@router.get("/vscode-control-catalog", response_model=VscodeControlCatalogResponse)
-def get_vscode_control_catalog(admin: UserInfo = Depends(require_admin)):
-    return catalog_payload()
-
-
-@router.get("/vscode-control-profiles", response_model=VscodeControlProfileListResponse)
-def list_vscode_control_profiles(admin: UserInfo = Depends(require_admin)):
-    return {"items": vscode_policy_service.list_profiles()}
-
-
-@router.get("/vscode-control-profiles/{profile_id}/effective", response_model=VscodeControlProfileResponse)
-def get_vscode_control_profile_effective(
-    profile_id: int,
-    admin: UserInfo = Depends(require_admin),
-):
-    profile = vscode_policy_service.get_profile(profile_id)
-    if not profile:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "VSCode 控制策略不存在")
-    return profile
-
-
-@router.post("/vscode-control-profiles", response_model=VscodeControlProfileResponse, status_code=201)
-def create_vscode_control_profile(
-    req: VscodeControlProfileCreateRequest,
-    request: Request,
-    admin: UserInfo = Depends(require_admin),
-):
-    try:
-        with db.transaction() as conn:
-            profile = vscode_policy_service.create_profile(req.model_dump(), conn=conn)
-    except VscodePolicyError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    _emit_admin_event(
-        PolicyCatalogMutatedEvent(
-            policy_type="vscode_policy",
-            policy_id=int(profile["id"]),
-            policy_key=str(profile["profile_key"]),
-            action="admin_create_vscode_policy",
-            actor_id=admin.user_id,
-            actor_username=admin.username,
-            detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
-            ip_address=get_client_ip(request),
-        )
-    )
-    return profile
-
-
-@router.put("/vscode-control-profiles/{profile_id}", response_model=VscodeControlProfileResponse)
-def update_vscode_control_profile(
-    profile_id: int,
-    req: VscodeControlProfileUpdateRequest,
-    request: Request,
-    admin: UserInfo = Depends(require_admin),
-):
-    updates = req.model_dump(exclude_unset=True)
-    if not updates:
-        profile = vscode_policy_service.get_profile(profile_id)
-        if not profile:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "VSCode 控制策略不存在")
-        return profile
-    try:
-        with db.transaction() as conn:
-            profile = vscode_policy_service.update_profile(profile_id, updates, conn=conn)
-    except VscodePolicyError as exc:
-        code = status.HTTP_404_NOT_FOUND if "不存在" in str(exc) else status.HTTP_400_BAD_REQUEST
-        raise HTTPException(code, str(exc))
-    _emit_admin_event(
-        PolicyCatalogMutatedEvent(
-            policy_type="vscode_policy",
-            policy_id=int(profile["id"]),
-            policy_key=str(profile["profile_key"]),
-            action="admin_update_vscode_policy",
-            actor_id=admin.user_id,
-            actor_username=admin.username,
-            detail={"revision": profile["revision"], "policy_version": profile["policy_version"]},
-            ip_address=get_client_ip(request),
-        )
-    )
-    return profile
-
-
-@router.delete("/vscode-control-profiles/{profile_id}")
-def delete_vscode_control_profile(
-    profile_id: int,
-    request: Request,
-    admin: UserInfo = Depends(require_admin),
-):
-    existing = vscode_policy_service.get_profile(profile_id)
-    if not existing:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "VSCode 控制策略不存在")
-    try:
-        with db.transaction() as conn:
-            vscode_policy_service.delete_profile(profile_id, conn=conn)
-    except VscodePolicyError as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    _emit_admin_event(
-        PolicyCatalogMutatedEvent(
-            policy_type="vscode_policy",
-            policy_id=int(profile_id),
-            policy_key=str(existing["profile_key"]),
-            action="admin_delete_vscode_policy",
-            actor_id=admin.user_id,
-            actor_username=admin.username,
-            ip_address=get_client_ip(request),
-        )
-    )
-    return {"message": "已删除"}
-
-
-# ============================================
 # 应用管理
 # ============================================
 
@@ -629,9 +501,7 @@ def list_apps(admin: UserInfo = Depends(require_admin)):
             sp.executor_key AS script_executor_key,
             sp.scratch_root AS script_scratch_root,
             sb.worker_group_id AS script_worker_group_id,
-            sb.runtime_config_json AS script_runtime_config_json,
-            vcp.profile_key AS vscode_control_profile_key,
-            vcp.display_name AS vscode_control_profile_name
+            sb.runtime_config_json AS script_runtime_config_json
         FROM remote_app a
         LEFT JOIN remote_app_health h
           ON h.remote_app_id = a.id
@@ -640,8 +510,6 @@ def list_apps(admin: UserInfo = Depends(require_admin)):
         LEFT JOIN app_binding sb
           ON sb.remote_app_id = a.id
          AND sb.binding_kind = 'worker_script'
-        LEFT JOIN vscode_control_profile vcp
-          ON vcp.id = a.vscode_control_profile_id
         ORDER BY a.id
         """
     )
@@ -699,7 +567,7 @@ def create_app(
                 (name, icon, protocol, app_kind, hostname, port,
                  rdp_username, rdp_password, domain, security, ignore_cert,
                  remote_app, remote_app_dir, remote_app_args,
-                 security_mode, vscode_control_profile_id,
+                 security_mode,
                  color_depth, disable_gfx, resize_method,
                  enable_wallpaper, enable_font_smoothing,
                  disable_copy, disable_paste,
@@ -711,7 +579,7 @@ def create_app(
                 (%(name)s, %(icon)s, %(protocol)s, %(app_kind)s, %(hostname)s, %(port)s,
                  %(rdp_username)s, %(rdp_password)s, %(domain)s, %(security)s, %(ignore_cert)s,
                  %(remote_app)s, %(remote_app_dir)s, %(remote_app_args)s,
-                 %(security_mode)s, %(vscode_control_profile_id)s,
+                 %(security_mode)s,
                  %(color_depth)s, %(disable_gfx)s, %(resize_method)s,
                  %(enable_wallpaper)s, %(enable_font_smoothing)s,
                  %(disable_copy)s, %(disable_paste)s,
@@ -732,7 +600,6 @@ def create_app(
                 "remote_app_dir": req.remote_app_dir or None,
                 "remote_app_args": req.remote_app_args or None,
                 "security_mode": req.security_mode,
-                "vscode_control_profile_id": req.vscode_control_profile_id,
                 "color_depth": req.color_depth,
                 "disable_gfx": 1 if req.disable_gfx else 0,
                 "resize_method": req.resize_method,
@@ -775,7 +642,7 @@ def create_app(
             app_name=req.name,
             actor_id=admin.user_id,
             actor_username=admin.username,
-            detail={"security_mode": req.security_mode, "vscode_control_profile_id": req.vscode_control_profile_id},
+            detail={"security_mode": req.security_mode},
             ip_address=get_client_ip(request),
         )
     )
@@ -885,9 +752,6 @@ def update_app(
             actor_username=admin.username,
             detail={
                 "security_mode": updates.get("security_mode", existing.get("security_mode")),
-                "vscode_control_profile_id": updates.get(
-                    "vscode_control_profile_id", existing.get("vscode_control_profile_id")
-                ),
             },
             ip_address=get_client_ip(request),
             cleanup_queue_app_id=app_id,
@@ -1174,7 +1038,7 @@ def update_user_acl(
         placeholders = ", ".join(f"%({key})s" for key in params)
         apps = db.execute_query(
             f"""
-            SELECT id, name, remote_app, remote_app_args, security_mode, vscode_control_profile_id
+            SELECT id, name, remote_app, remote_app_args, security_mode
             FROM remote_app
             WHERE id IN ({placeholders}) AND is_active = 1
             """,
@@ -1243,7 +1107,7 @@ def update_app_acl(
     """覆盖式设置某应用授权的用户列表（校验普通用户不可授权管理员桌面，P5 Fail-Closed）。"""
     app = db.execute_query(
         """
-        SELECT id, name, remote_app, remote_app_args, security_mode, vscode_control_profile_id, is_active
+        SELECT id, name, remote_app, remote_app_args, security_mode, is_active
         FROM remote_app
         WHERE id = %(id)s AND is_active = 1
         """,

@@ -27,22 +27,7 @@
             <span>访问安全模式</span>
             <select v-model="form.security_mode" data-testid="admin-app-security-mode">
               <option value="restricted_remoteapp">一般限制 RemoteApp</option>
-              <option value="restricted_vscode">受限 VSCode</option>
               <option value="admin_desktop">管理员桌面</option>
-            </select>
-          </label>
-          <label v-if="form.security_mode === 'restricted_vscode'">
-            <span>VSCode 控制策略</span>
-            <select v-model="form.vscode_control_profile_id" data-testid="admin-app-vscode-profile">
-              <option :value="null">未选择</option>
-              <option
-                v-for="profile in vscodeControlProfiles"
-                :key="profile.id"
-                :value="profile.id"
-                :disabled="!(profile.is_active && profile.valid)"
-              >
-                {{ profile.display_name }}（{{ profile.is_active && profile.valid ? '可绑定' : '未就绪' }}）
-              </option>
             </select>
           </label>
           <label><span>图标</span><input v-model="form.icon" data-testid="admin-app-icon"></label>
@@ -268,20 +253,16 @@ import type {
   ScriptExecutorKey,
   TransferPolicy,
 } from '@/modules/admin/types/apps'
-import type { VscodeControlProfile } from '@/modules/admin/types/vscodePolicies'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   open: boolean
   mode: 'create' | 'edit'
   saving: boolean
   pools: AdminPoolRecord[]
   workerGroups: AdminWorkerGroup[]
   scriptProfiles: AdminScriptProfile[]
-  vscodeControlProfiles?: VscodeControlProfile[]
   initialApp: AdminAppRecord | null
-}>(), {
-  vscodeControlProfiles: () => [],
-})
+}>()
 
 const emit = defineEmits<{
   close: []
@@ -308,7 +289,6 @@ function defaultForm(): AdminAppFormPayload {
     remote_app_dir: '\\\\tsclient\\UserSpace',
     remote_app_args: '',
     security_mode: 'restricted_remoteapp',
-    vscode_control_profile_id: null,
     color_depth: null,
     disable_gfx: true,
     resize_method: 'display-update',
@@ -413,7 +393,6 @@ function hydrateForm(app: AdminAppRecord | null) {
     remote_app_dir: app ? (app.remote_app_dir || '') : '\\\\tsclient\\UserSpace',
     remote_app_args: app?.remote_app_args || '',
     security_mode: app?.security_mode || 'restricted_remoteapp',
-    vscode_control_profile_id: app?.vscode_control_profile_id ?? null,
     color_depth: normalizeColorDepth(app?.color_depth),
     disable_gfx: app?.disable_gfx ?? true,
     resize_method: app?.resize_method || 'display-update',
@@ -452,13 +431,6 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => form.security_mode,
-  (mode) => {
-    if (mode !== 'restricted_vscode') form.vscode_control_profile_id = null
-  },
-)
-
 function applySelectedScriptProfile() {
   const profile = selectedScriptProfile.value
   if (!profile) return
@@ -485,19 +457,8 @@ function handleSubmit() {
     return
   }
   if (form.security_mode !== 'admin_desktop' && !trimText(form.remote_app)) {
-    localError.value = '一般限制 RemoteApp 和受限 VSCode 必须填写 RemoteApp'
+    localError.value = '一般限制 RemoteApp 必须填写 RemoteApp'
     return
-  }
-  if (form.security_mode === 'restricted_vscode' && !normalizePositiveId(form.vscode_control_profile_id)) {
-    localError.value = '受限 VSCode 必须选择已就绪的控制策略'
-    return
-  }
-  if (form.security_mode === 'restricted_vscode') {
-    const selectedProfile = props.vscodeControlProfiles.find((profile) => profile.id === normalizePositiveId(form.vscode_control_profile_id))
-    if (!selectedProfile?.is_active || !selectedProfile.valid) {
-      localError.value = '受限 VSCode 只能绑定已启用且有效的控制策略'
-      return
-    }
   }
   if (form.script_enabled && (!form.script_executor_key || !form.script_worker_group_id)) {
     localError.value = '启用脚本模式时必须选择执行器和 Worker 组'
@@ -528,7 +489,6 @@ function handleSubmit() {
       remote_app: trimText(form.remote_app),
       remote_app_dir: trimText(form.remote_app_dir),
       remote_app_args: trimText(form.remote_app_args),
-      vscode_control_profile_id: normalizePositiveId(form.vscode_control_profile_id),
       color_depth: normalizeColorDepth(form.color_depth),
       resize_method: form.resize_method === 'reconnect' ? 'reconnect' : 'display-update',
       disable_download: normalizeTransferPolicy(form.disable_download),

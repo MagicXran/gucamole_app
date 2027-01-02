@@ -7,7 +7,6 @@ import pytest
 from fastapi import HTTPException
 
 from backend.models import AppCreateRequest
-from backend.vscode_policy_service import DEFAULT_PERMISSIONS
 
 
 def _load_router_module(
@@ -40,7 +39,6 @@ def _load_router_module(
                 "portal_username": "zhangsan",
                 "portal_display_name": "张三",
                 "security_mode": "admin_desktop",
-                "vscode_control_profile_id": None,
                 "color_depth": None,
                 "disable_gfx": 1,
                 "resize_method": "display-update",
@@ -302,50 +300,6 @@ def test_freecad_launcher_alias_keeps_per_user_drive_contract():
     assert params["drive-path"] == "/drive/portal_u7"
 
 
-def test_restricted_vscode_expands_user_paths_and_uses_profile_channels():
-    router_module = _load_router_module(
-        1,
-        1,
-        row_overrides={
-            "security_mode": "restricted_vscode",
-            "remote_app": "||Visual Studio Code",
-            "remote_app_args": "--user-data-dir=C:\\PortalProfiles\\{user_id}",
-            "vscode_control_profile_id": 3,
-            "vcp_id": 3,
-            "vcp_profile_key": "default-controlled",
-            "vcp_display_name": "默认受控开发模式",
-            "vcp_description": "",
-            "vcp_policy_version": 1,
-            "vcp_is_active": 1,
-            "vcp_revision": 1,
-            "vcp_permissions_json": DEFAULT_PERMISSIONS,
-            "vcp_allowed_shells_json": [r"C:\\Windows\\System32\\cmd.exe"],
-            "vcp_allowed_tools_json": [r"C:\\Program Files\\Git\\cmd\\git.exe"],
-            "vcp_allowed_debuggers_json": [r"C:\\Tools\\debugger.exe"],
-            "vcp_allowed_extensions_json": ["ms-python.python"],
-            "vcp_allowed_network_targets_json": ["https://packages.example.local"],
-            "vcp_user_data_root": r"C:\\PortalProfiles",
-            "vcp_extensions_root": r"C:\\PortalExtensions",
-            "vcp_default_workspace_template": r"\\tsclient\{user_drive}",
-            "vcp_created_at": None,
-            "vcp_updated_at": None,
-        },
-    )
-
-    params = router_module._build_all_connections(7)["app_1"]["parameters"]
-
-    assert "{user_id}" not in params["remote-app-args"]
-    assert r"C:\PortalProfiles\7" in params["remote-app-args"]
-    assert r"C:\PortalExtensions\7" in params["remote-app-args"]
-    assert r"\\tsclient\UserSpace" in params["remote-app-args"]
-    assert "disable-copy" not in params
-    assert "disable-paste" not in params
-    assert "disable-download" not in params
-    assert "disable-upload" not in params
-    assert params["enable-printing"] == "true"
-    assert params["enable-audio-input"] == "true"
-
-
 def _load_admin_router_module():
     fake_database = types.ModuleType("backend.database")
 
@@ -377,7 +331,6 @@ def _load_admin_router_module():
                     "remote_app": None,
                     "remote_app_args": None,
                     "security_mode": "admin_desktop",
-                    "vscode_control_profile_id": None,
                 }]
             if "SELECT * FROM remote_app WHERE name = %(name)s" in query:
                 return {
@@ -386,7 +339,6 @@ def _load_admin_router_module():
                     "pool_id": 1,
                     "is_active": 1,
                     "security_mode": "admin_desktop",
-                    "vscode_control_profile_id": None,
                     "remote_app": None,
                     "remote_app_args": None,
                 }
@@ -397,7 +349,6 @@ def _load_admin_router_module():
                     "pool_id": 1,
                     "is_active": 1,
                     "security_mode": "admin_desktop",
-                    "vscode_control_profile_id": None,
                     "remote_app": None,
                     "remote_app_args": None,
                 }

@@ -64,7 +64,6 @@
       :pools="adminAppsStore.pools"
       :worker-groups="adminAppsStore.workerGroups"
       :script-profiles="adminAppsStore.scriptProfiles"
-      :vscode-control-profiles="adminAppsStore.vscodeControlProfiles"
       :initial-app="selectedApp"
       @close="closeDialog"
       @submit="handleSubmit"
@@ -100,7 +99,6 @@ function launchKindLabel(kind: string | undefined) {
 }
 
 function securityModeLabel(mode: string | undefined) {
-  if (mode === 'restricted_vscode') return '受限 VSCode'
   if (mode === 'admin_desktop') return '管理员桌面'
   return '一般限制 RemoteApp'
 }

@@ -17,12 +17,12 @@ from backend.domain_events import (
 from backend.launch_strategies import (
     ControlledLauncherStrategy,
     LaunchContext,
+    LaunchPolicyError,
     LaunchPolicyRegistry,
     LaunchPolicyStrategy,
     ResolvedLaunchParams,
     build_default_launch_policy_registry,
 )
-from backend.vscode_policy_service import VscodePolicyError
 
 
 def _make_ctx(user_id: int = 12) -> LaunchContext:
@@ -43,9 +43,9 @@ def test_launch_policy_registry_supports_ocp_custom_strategy():
         mode = "custom_cae_sandbox"
         display_name = "自定义 CAE 沙箱"
 
-        def validate_config(self, app, *, vscode_profile_validator=None):
+        def validate_config(self, app):
             if not app.get("remote_app"):
-                raise VscodePolicyError("missing remote_app")
+                raise LaunchPolicyError("missing remote_app")
 
         def resolve_launch(self, app, ctx):
             return ResolvedLaunchParams(
@@ -92,10 +92,10 @@ def test_controlled_launcher_strategy_expands_safe_tokens_and_rejects_unsafe_arg
     assert resolved.disable_download is True
     assert resolved.disable_upload is True
 
-    with pytest.raises(VscodePolicyError, match="未登记占位符"):
+    with pytest.raises(LaunchPolicyError, match="未登记占位符"):
         strategy.validate_config({"remote_app": "||portal-fluent", "remote_app_args": "--x={password}"})
 
-    with pytest.raises(VscodePolicyError, match="不允许的控制或 Shell 元字符"):
+    with pytest.raises(LaunchPolicyError, match="不允许的控制或 Shell 元字符"):
         strategy.validate_config({"remote_app": "||portal-fluent", "remote_app_args": "--uid=1 & calc"})
 
 

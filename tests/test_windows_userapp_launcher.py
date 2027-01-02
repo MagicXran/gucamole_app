@@ -6,9 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from backend.launch_strategies import LaunchContext, UserAppRemoteAppStrategy, launch_policy_registry
+from backend.launch_strategies import LaunchContext, LaunchPolicyError, UserAppRemoteAppStrategy, launch_policy_registry
 from backend.package_inspector import PackageInspectionError, compute_file_sha256
-from backend.vscode_policy_service import VscodePolicyError
 from backend.worker_agent import WorkerAgent
 
 
@@ -52,10 +51,10 @@ def test_user_app_remoteapp_strategy_registered_and_fail_closed():
     assert resolved.enable_printing is False
     assert resolved.enable_audio_input is False
 
-    with pytest.raises(VscodePolicyError):
+    with pytest.raises(LaunchPolicyError):
         strategy.validate_config({"remote_app": "||cmd.exe", "remote_app_args": "--app-code a --version 1.0.0 --entry a.exe"})
 
-    with pytest.raises(VscodePolicyError):
+    with pytest.raises(LaunchPolicyError):
         strategy.validate_config({"remote_app": "||portal-userapp-runner", "remote_app_args": "--app-code a && calc.exe"})
 
 
@@ -139,7 +138,7 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
         'File.WriteAllText(Path.Combine(outDir, "ran.txt"), "ok"); return 0; } }',
         encoding="utf-8",
     )
-    c2 = subprocess.run([str(csc), "/nologo", "/target:exe", f"/out:{child_exe}", str(child_cs)], capture_output=True, text=True)
+    c2 = subprocess.run([str(csc), "/nologo", "/target:winexe", f"/out:{child_exe}", str(child_cs)], capture_output=True, text=True)
     assert c2.returncode == 0, c2.stdout + c2.stderr
     exe_bytes = child_exe.read_bytes()
     exe_sha = compute_file_sha256(child_exe)
@@ -187,11 +186,13 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
             "NERCAR_STATE_ROOT": str(state_root),
         }
 
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         # 1. Missing local file + no package-url -> exit 4 + log written under logs/
         r_missing = subprocess.run(
             [str(out_exe), "--app-code", "demo-app", "--version", "1.0.0", "--entry", "HelloSolver.exe"],
             env=env,
             capture_output=True,
+            creationflags=no_win,
         )
         assert r_missing.returncode == 4
         assert (state_root / "logs" / "userapp-launcher.log").is_file()
@@ -209,6 +210,7 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
             ],
             env=env,
             capture_output=True,
+            creationflags=no_win,
         )
         assert r_bad_sha.returncode == 5
         assert hits["exe"] == 1
@@ -227,6 +229,7 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
             ],
             env=env,
             capture_output=True,
+            creationflags=no_win,
         )
         assert r_ok1.returncode == 0
         assert hits["exe"] == 2
@@ -245,6 +248,7 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
             ],
             env=env,
             capture_output=True,
+            creationflags=no_win,
         )
         assert r_ok2.returncode == 0
         assert hits["exe"] == 2  # Cache hit!
@@ -263,6 +267,7 @@ def test_portal_userapp_launcher_compiles_and_pulls_verified_packages(tmp_path: 
             ],
             env=env,
             capture_output=True,
+            creationflags=no_win,
         )
         assert r_zip.returncode == 0
         assert hits["zip"] == 1

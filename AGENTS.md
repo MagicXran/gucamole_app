@@ -139,7 +139,7 @@ Portal-side tables you will touch most often:
 - `token_cache`
 - `active_session`
 - `audit_log`
-- `resource_pool`, `resource_pool_member`, `launch_queue`, `vscode_control_profile`
+- `resource_pool`, `resource_pool_member`, `launch_queue`, `app_execution_node`, `app_execution_lease`
 
 Seed dev users from init SQL:
 

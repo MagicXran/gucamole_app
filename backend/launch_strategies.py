@@ -9,14 +9,7 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable
-
-from backend.vscode_policy_service import (
-    VscodePolicyError,
-    build_vscode_arguments,
-    profile_from_row,
-    validate_restricted_arguments,
-)
+from typing import Any
 
 AUTO_LEGACY_REMOTE_APP_DIRS = frozenset({
     r"\\tsclient\GuacDrive",
@@ -27,6 +20,24 @@ AUTO_LEGACY_REMOTE_APP_DIRS = frozenset({
 
 _SAFE_LAUNCHER_TOKENS = frozenset({"user_id", "drive_name"})
 _TOKEN_RE = re.compile(r"\{([^{}]+)\}")
+_DANGEROUS_ARGUMENT_CHARS = frozenset("\r\n&|<>^%")
+_UNKNOWN_PLACEHOLDER_RE = re.compile(r"\{[^{}]+\}")
+
+
+class LaunchPolicyError(ValueError):
+    """启动策略校验或参数解析失败异常（Fail-Closed）。"""
+
+
+def validate_restricted_arguments(raw_args: str, *, allow_user_id: bool = False) -> str:
+    """校验受限 RemoteApp 启动参数，阻止控制字符、Shell 元字符和未登记占位符。"""
+    text = str(raw_args or "").strip()
+    if any(ch in text for ch in _DANGEROUS_ARGUMENT_CHARS):
+        raise LaunchPolicyError("受限启动参数不允许包含控制字符或 Shell 元字符")
+    placeholders = _UNKNOWN_PLACEHOLDER_RE.findall(text)
+    for token in placeholders:
+        if not (allow_user_id and token == "{user_id}"):
+            raise LaunchPolicyError(f"受限启动参数包含未登记占位符: {token}")
+    return text
 
 
 def resolve_transfer_policy(override_value: Any, global_value: bool) -> bool:
@@ -84,13 +95,8 @@ class LaunchPolicyStrategy(ABC):
     requires_non_empty_remote_app: bool = True
 
     @abstractmethod
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
-        """校验应用配置合法性；不合规时抛出 ValueError / VscodePolicyError。"""
+    def validate_config(self, app: dict[str, Any]) -> None:
+        """校验应用配置合法性；不合规时抛出 ValueError / LaunchPolicyError。"""
 
     @abstractmethod
     def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
@@ -104,23 +110,16 @@ class RestrictedRemoteAppStrategy(LaunchPolicyStrategy):
     display_name = "一般限制 RemoteApp"
     requires_non_empty_remote_app = True
 
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
+    def validate_config(self, app: dict[str, Any]) -> None:
         remote_app = str(app.get("remote_app") or "").strip()
         if not remote_app:
-            raise VscodePolicyError("受限模式必须配置非空 remote_app")
-        if app.get("vscode_control_profile_id") is not None:
-            raise VscodePolicyError("只有受限 VSCode 可以绑定控制策略")
+            raise LaunchPolicyError("受限模式必须配置非空 remote_app")
         validate_restricted_arguments(str(app.get("remote_app_args") or ""))
 
     def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
         remote_app = str(app.get("remote_app") or "").strip()
         if not remote_app:
-            raise VscodePolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
+            raise LaunchPolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
         remote_app_dir = normalize_remote_app_dir(remote_app, str(app.get("remote_app_dir") or ""))
         remote_app_args = validate_restricted_arguments(str(app.get("remote_app_args") or ""))
         return ResolvedLaunchParams(
@@ -151,30 +150,25 @@ class ControlledLauncherStrategy(LaunchPolicyStrategy):
             return ""
         for ch in "\r\n&|<>^%":
             if ch in text:
-                raise VscodePolicyError("受控 Launcher 参数包含不允许的控制或 Shell 元字符")
+                raise LaunchPolicyError("受控 Launcher 参数包含不允许的控制或 Shell 元字符")
         tokens = _TOKEN_RE.findall(text)
         unknown = [tok for tok in tokens if tok not in _SAFE_LAUNCHER_TOKENS]
         if unknown:
-            raise VscodePolicyError(f"受控 Launcher 参数包含未登记占位符: {', '.join(sorted(set(unknown)))}")
+            raise LaunchPolicyError(f"受控 Launcher 参数包含未登记占位符: {', '.join(sorted(set(unknown)))}")
         if user_id is None:
             return text
         return text.replace("{user_id}", str(int(user_id))).replace("{drive_name}", str(drive_name))
 
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
+    def validate_config(self, app: dict[str, Any]) -> None:
         remote_app = str(app.get("remote_app") or "").strip()
         if not remote_app:
-            raise VscodePolicyError("受控 Launcher 模式必须配置非空 remote_app")
+            raise LaunchPolicyError("受控 Launcher 模式必须配置非空 remote_app")
         self._validate_and_expand(str(app.get("remote_app_args") or ""))
 
     def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
         remote_app = str(app.get("remote_app") or "").strip()
         if not remote_app:
-            raise VscodePolicyError("受控 Launcher 模式缺少 remote_app，已阻止完整桌面回退")
+            raise LaunchPolicyError("受控 Launcher 模式缺少 remote_app，已阻止完整桌面回退")
         remote_app_dir = normalize_remote_app_dir(remote_app, str(app.get("remote_app_dir") or ""))
         expanded_args = self._validate_and_expand(
             str(app.get("remote_app_args") or ""),
@@ -195,57 +189,6 @@ class ControlledLauncherStrategy(LaunchPolicyStrategy):
         )
 
 
-class RestrictedVscodeStrategy(LaunchPolicyStrategy):
-    """历史兼容策略：受限 VSCode，按策略表计算权限和每用户隔离路径（不再在主导航突出展示）。"""
-
-    mode = "restricted_vscode"
-    display_name = "受限 VSCode（兼容）"
-    requires_non_empty_remote_app = True
-
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
-        remote_app = str(app.get("remote_app") or "").strip()
-        if not remote_app:
-            raise VscodePolicyError("受限模式必须配置非空 remote_app")
-        profile_id = app.get("vscode_control_profile_id")
-        if not profile_id:
-            raise VscodePolicyError("受限 VSCode 必须绑定控制策略")
-        if vscode_profile_validator is not None:
-            vscode_profile_validator(int(profile_id))
-        validate_restricted_arguments(str(app.get("remote_app_args") or ""), allow_user_id=True)
-
-    def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
-        remote_app = str(app.get("remote_app") or "").strip()
-        if not remote_app:
-            raise VscodePolicyError("受限模式缺少 remote_app，已阻止完整桌面回退")
-        if not app.get("vcp_id"):
-            raise VscodePolicyError("受限 VSCode 未绑定控制策略")
-        validate_restricted_arguments(str(app.get("remote_app_args") or ""), allow_user_id=True)
-        profile = profile_from_row(app, prefix="vcp_")
-        remote_app_args = build_vscode_arguments(
-            profile,
-            ctx.user_id,
-            drive_name=ctx.drive_name,
-        )
-        permissions = profile["permissions"]
-        return ResolvedLaunchParams(
-            remote_app=remote_app,
-            remote_app_dir=normalize_remote_app_dir(remote_app, str(app.get("remote_app_dir") or "")),
-            remote_app_args=remote_app_args,
-            disable_copy=not permissions["copy_remote_to_local"],
-            disable_paste=not permissions["paste_local_to_remote"],
-            disable_download=not permissions["browser_download"],
-            disable_upload=not permissions["browser_upload"],
-            enable_audio=bool(permissions["audio_output"]),
-            enable_audio_input=bool(permissions["audio_input"]),
-            enable_printing=bool(permissions["printing"]),
-        )
-
-
 class AdminDesktopStrategy(LaunchPolicyStrategy):
     """管理员完整桌面连接域（普通用户由 SQL 与 ACL Fail-Closed 阻断，见 P5）。"""
 
@@ -253,14 +196,8 @@ class AdminDesktopStrategy(LaunchPolicyStrategy):
     display_name = "管理员桌面"
     requires_non_empty_remote_app = False
 
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
-        if app.get("vscode_control_profile_id") is not None:
-            raise VscodePolicyError("只有受限 VSCode 可以绑定控制策略")
+    def validate_config(self, app: dict[str, Any]) -> None:
+        return None
 
     def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
         remote_app = str(app.get("remote_app") or "").strip()
@@ -291,29 +228,22 @@ class UserAppRemoteAppStrategy(LaunchPolicyStrategy):
     def _validate_args(cls, raw_args: str) -> str:
         text = str(raw_args or "").strip()
         if not text:
-            raise VscodePolicyError("自研应用受控宿主模式必须传入 --app-code / --version / --entry 参数")
+            raise LaunchPolicyError("自研应用受控宿主模式必须传入 --app-code / --version / --entry 参数")
         for ch in "\r\n&|<>^%`;":
             if ch in text:
-                raise VscodePolicyError("自研应用启动参数包含不允许的控制或 Shell 元字符")
+                raise LaunchPolicyError("自研应用启动参数包含不允许的控制或 Shell 元字符")
         return text
 
-    def validate_config(
-        self,
-        app: dict[str, Any],
-        *,
-        vscode_profile_validator: Callable[[int], Any] | None = None,
-    ) -> None:
+    def validate_config(self, app: dict[str, Any]) -> None:
         remote_app = str(app.get("remote_app") or "").strip()
         if remote_app != self.RUNNER_ALIAS:
-            raise VscodePolicyError(f"自研应用受控宿主模式必须绑定固定别名 {self.RUNNER_ALIAS}")
-        if app.get("vscode_control_profile_id") is not None:
-            raise VscodePolicyError("自研应用受控宿主模式不能绑定 VSCode 控制策略")
+            raise LaunchPolicyError(f"自研应用受控宿主模式必须绑定固定别名 {self.RUNNER_ALIAS}")
         self._validate_args(str(app.get("remote_app_args") or ""))
 
     def resolve_launch(self, app: dict[str, Any], ctx: LaunchContext) -> ResolvedLaunchParams:
         remote_app = str(app.get("remote_app") or "").strip()
         if remote_app != self.RUNNER_ALIAS:
-            raise VscodePolicyError(f"自研应用受控宿主缺少固定别名 {self.RUNNER_ALIAS}，已阻止回退")
+            raise LaunchPolicyError(f"自研应用受控宿主缺少固定别名 {self.RUNNER_ALIAS}，已阻止回退")
         args = self._validate_args(str(app.get("remote_app_args") or ""))
         args = args.replace("{user_id}", str(int(ctx.user_id))).replace("{drive_name}", str(ctx.drive_name))
         remote_app_dir = normalize_remote_app_dir(remote_app, str(app.get("remote_app_dir") or ""))
@@ -347,7 +277,7 @@ class LaunchPolicyRegistry:
         key = str(mode or "restricted_remoteapp").strip()
         strategy = self._strategies.get(key)
         if strategy is None:
-            raise VscodePolicyError("未知安全模式")
+            raise LaunchPolicyError("未知安全模式")
         return strategy
 
     def supported_modes(self) -> tuple[str, ...]:
@@ -369,7 +299,6 @@ def build_default_launch_policy_registry() -> LaunchPolicyRegistry:
     registry.register(RestrictedRemoteAppStrategy())
     registry.register(ControlledLauncherStrategy())
     registry.register(UserAppRemoteAppStrategy())
-    registry.register(RestrictedVscodeStrategy())
     registry.register(AdminDesktopStrategy())
     return registry
 

@@ -113,7 +113,7 @@ flowchart LR
 
 ### 4.3 已知边界与残留项
 
-以下两项受上游镜像或既有后台 API 契约限制，刻意未做破坏性修改：
+以下项目受上游镜像限制，刻意未做破坏性修改：
 
 1. **上游前端资源文件名**：官方 `guacamole/guacamole:1.6.0` WAR 内自带 `guacamole.<hash>.js`、`1.guacamole.<hash>.css` 和 `guacamole-common-js/all.min.js`，打开 F12 Network 仍可见这些静态文件名，彻底消除需从上游源码重编译打包。
-2. **后台策略 schema 内部字段**：`openapi.json` 的 `components.schemas` 中仍保留 `backend/models.py:398` 的 `guacamole: dict[str, bool]`（对应管理员 VSCode 策略表单字段契约）。对外 `info` 与全部 API 路径均不含 `guacamole`。
+2. **后台策略清理结果**：已整体删除 VSCode 控制策略功能与 `vscode_control_profile` 表、`remote_app.vscode_control_profile_id` 列；门户 `openapi.json` 的 `info`、路径与全部 schema 均不再包含 `guacamole`。

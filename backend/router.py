@@ -25,11 +25,11 @@ from backend.guacamole_service import GuacamoleService
 from backend.launch_strategies import (
     AUTO_LEGACY_REMOTE_APP_DIRS,
     LaunchContext,
+    LaunchPolicyError,
     launch_policy_registry,
     resolve_transfer_policy as _resolve_transfer_policy,
 )
 from backend.resource_pool_service import ResourcePoolService
-from backend.vscode_policy_service import VscodePolicyError
 from backend.auth import get_current_user
 from backend.audit import log_action
 from backend.request_utils import get_client_ip
@@ -518,29 +518,10 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
                a.enable_audio, a.enable_audio_input,
                a.enable_printing, a.disable_download, a.disable_upload,
                a.timezone, a.keyboard_layout,
-               a.security_mode, a.vscode_control_profile_id,
-               vcp.id AS vcp_id,
-               vcp.profile_key AS vcp_profile_key,
-               vcp.display_name AS vcp_display_name,
-               vcp.description AS vcp_description,
-               vcp.policy_version AS vcp_policy_version,
-               vcp.is_active AS vcp_is_active,
-               vcp.revision AS vcp_revision,
-               vcp.permissions_json AS vcp_permissions_json,
-               vcp.allowed_shells_json AS vcp_allowed_shells_json,
-               vcp.allowed_tools_json AS vcp_allowed_tools_json,
-               vcp.allowed_debuggers_json AS vcp_allowed_debuggers_json,
-               vcp.allowed_extensions_json AS vcp_allowed_extensions_json,
-               vcp.allowed_network_targets_json AS vcp_allowed_network_targets_json,
-               vcp.user_data_root AS vcp_user_data_root,
-               vcp.extensions_root AS vcp_extensions_root,
-               vcp.default_workspace_template AS vcp_default_workspace_template,
-               vcp.created_at AS vcp_created_at,
-               vcp.updated_at AS vcp_updated_at
+               a.security_mode
         FROM remote_app a
         JOIN remote_app_acl acl ON a.id = acl.app_id
         JOIN portal_user u ON u.id = acl.user_id
-        LEFT JOIN vscode_control_profile vcp ON vcp.id = a.vscode_control_profile_id
         WHERE acl.user_id = %(user_id)s
           AND a.is_active = 1
           AND (a.security_mode <> 'admin_desktop' OR u.is_admin = 1)
@@ -614,7 +595,7 @@ def _build_all_connections_with_errors(user_id: int) -> tuple[dict, dict[str, st
                 keyboard_layout=app.get("keyboard_layout") or None,
             )
             connections.update(conn)
-        except (VscodePolicyError, ValueError, TypeError, KeyError, UnicodeError) as exc:
+        except (LaunchPolicyError, ValueError, TypeError, KeyError, UnicodeError) as exc:
             errors[connection_name] = str(exc)
             logger.warning("跳过无效受限连接: app_id=%s reason=%s", app.get("id"), exc)
     _append_published_win_exe_connections(user_id, connections)

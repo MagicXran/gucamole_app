@@ -16,7 +16,6 @@ REQUIRED_TABLES = [
     "portal_user",
     "remote_app",
     "remote_app_health",
-    "vscode_control_profile",
     "catalog_app",
     "catalog_app_version",
     "app_execution_node",
@@ -47,15 +46,9 @@ REQUIRED_TABLES = [
 REQUIRED_COLUMNS = {
     "remote_app": {
         "app_kind", "pool_id", "member_max_concurrent", "disable_download", "disable_upload",
-        "security_mode", "vscode_control_profile_id",
+        "security_mode",
     },
     "remote_app_health": {"health_status", "consecutive_failures", "cooldown_until", "last_failure_reason"},
-    "vscode_control_profile": {
-        "profile_key", "policy_version", "permissions_json", "allowed_shells_json",
-        "allowed_tools_json", "allowed_debuggers_json", "allowed_extensions_json",
-        "allowed_network_targets_json", "user_data_root", "extensions_root",
-        "default_workspace_template", "revision",
-    },
     "launch_queue": {"request_mode", "platform_task_id"},
     "active_session": {"pool_id", "queue_id", "last_activity_at", "reclaim_reason"},
     "portal_runtime_setting": {"setting_key", "setting_value", "updated_by", "updated_at"},
@@ -113,14 +106,7 @@ REQUIRED_NULL_DEFAULT_COLUMNS = {
 REQUIRED_NOT_NULL_DEFAULT_COLUMNS = {
     ("remote_app", "security_mode"): "restricted_remoteapp",
 }
-REQUIRED_DATA_TYPES = {
-    ("vscode_control_profile", "permissions_json"): "json",
-    ("vscode_control_profile", "allowed_shells_json"): "json",
-    ("vscode_control_profile", "allowed_tools_json"): "json",
-    ("vscode_control_profile", "allowed_debuggers_json"): "json",
-    ("vscode_control_profile", "allowed_extensions_json"): "json",
-    ("vscode_control_profile", "allowed_network_targets_json"): "json",
-}
+REQUIRED_DATA_TYPES: dict[tuple[str, str], str] = {}
 SCHEMA_CONNECT_TIMEOUT_SECONDS = 5
 
 

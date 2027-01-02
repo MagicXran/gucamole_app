@@ -424,7 +424,8 @@ namespace NercarPortal
                         FileName = targetExe,
                         Arguments = expandedArgs,
                         WorkingDirectory = Path.GetDirectoryName(targetExe) ?? versionRoot,
-                        UseShellExecute = false
+                        UseShellExecute = false,
+                        CreateNoWindow = _headless
                     };
                     startInfo.EnvironmentVariables["TEMP"] = sessionTemp;
                     startInfo.EnvironmentVariables["TMP"] = sessionTemp;

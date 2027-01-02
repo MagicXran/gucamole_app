@@ -42,11 +42,6 @@ export const adminRoutes: RouteRecordRaw[] = [
     meta: { requiresAdmin: true },
   },
   {
-    path: '/admin/vscode-policies',
-    component: () => import('@/modules/admin/views/AdminVscodePoliciesView.vue'),
-    meta: { requiresAdmin: true },
-  },
-  {
     path: '/admin/users',
     component: () => import('@/modules/admin/views/AdminUsersView.vue'),
     meta: { requiresAdmin: true },
